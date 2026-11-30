@@ -8,6 +8,7 @@ final class ClassroomDanmu: ObservableObject {
         let sender: String
         let senderID: String
         let text: String
+        let isOwn: Bool
     }
 
     @Published private(set) var messages: [Message] = []
@@ -42,7 +43,7 @@ final class ClassroomDanmu: ObservableObject {
         let sender = event.field("userid")
         guard !text.isEmpty, !sender.isEmpty else { return nil }
         let isOwn = sender == ownID
-        messages.append(Message(sender: isOwn ? "我" : "同学", senderID: sender, text: text))
+        messages.append(Message(sender: isOwn ? "我" : "同学", senderID: sender, text: text, isOwn: isOwn))
         if messages.count > 200 { messages.removeFirst(messages.count - 200) }
         if !isOwn && settings.bool(forKey: "danmuSpeakReceived") { speak("收到课堂弹幕：" + text) }
         guard !isOwn, settings.bool(forKey: "danmuAutoFollow") else { return nil }
@@ -144,8 +145,14 @@ struct ClassroomDanmuView: View {
                         Text("暂无弹幕").foregroundStyle(.secondary)
                     }
                     ForEach(danmu.messages.reversed()) { message in
-                        LabeledContent(danmu.senderName(for: message)) {
-                            Text(message.text).textSelection(.enabled)
+                        LabeledContent {
+                            Text(danmu.senderName(for: message))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Text(message.text)
+                                .fontWeight(.semibold)
+                                .textSelection(.enabled)
                         }
                     }
                 }
