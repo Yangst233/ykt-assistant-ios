@@ -2,6 +2,34 @@ import XCTest
 @testable import RainAssistant
 
 final class SlideChatTests: XCTestCase {
+    func testMetadataAndReasoning() throws {
+        let raw = #"{"choices":[{"message":{"content":"**要点**","reasoning_content":"说明"}}],"usage":{"prompt_tokens":302,"completion_tokens":41}}"#
+        let result = try QuizAI.decodeCompletion(Data(raw.utf8))
+        XCTAssertEqual(result.reasoning, "说明")
+        XCTAssertEqual(result.text, "**要点**")
+        XCTAssertEqual(result.input, 302)
+        XCTAssertEqual(result.output, 41)
+        let tagged = #"{"choices":[{"message":{"content":"<think>说明</think>回答"}}]}"#
+        let other = try QuizAI.decodeCompletion(Data(tagged.utf8))
+        XCTAssertEqual(other.text, "回答")
+        XCTAssertEqual(other.reasoning, "说明")
+        XCTAssertNil(other.input)
+    }
+
+    @MainActor func testChatMarkdown() {
+        XCTAssertEqual(String(ChatMarkdown.inline("**结论： **").characters), "结论：")
+        let blocks = ChatMarkdown.parse("# 标题\n1. 条目\n> 引用\n~~~\nprint(1)\n~~~\n| A | B |\n| --- | --- |\n| 一 | 二 |")
+        XCTAssertEqual(blocks.count, 5)
+    }
+
+    func testOldChatTurn() throws {
+        let raw = #"{"id":"A61B64AD-8557-4385-8743-6AE26D723CCE","question":"Q","reply":"A"}"#
+        let turn = try JSONDecoder().decode(SlideThread.Turn.self, from: Data(raw.utf8))
+        XCTAssertEqual(turn.reply, "A")
+        XCTAssertNil(turn.sentAt)
+        XCTAssertNil(turn.outputTokens)
+    }
+
     func testImageAndQuestionShareOneUserMessage() throws {
         var chat = SlideThread(title: "课件", page: 4)
         for i in 0..<8 { chat.turns.append(.init(question: "Q\(i)", reply: "A\(i)")) }

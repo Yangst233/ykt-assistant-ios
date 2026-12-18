@@ -154,7 +154,6 @@ struct DeckView: View {
             }
             .fullScreenCover(item: $question) { snapshot in
                 SlideChatView(account: snapshot.account, thread: snapshot.thread, original: snapshot.image)
-                    .presentationBackground(.clear)
             }
             .sheet(isPresented: $pagePicker) {
                 PageBrowser(deck: deck, api: api, current: index) { page in

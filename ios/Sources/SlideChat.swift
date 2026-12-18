@@ -12,6 +12,11 @@ struct SlideThread: Codable, Identifiable {
         var id = UUID()
         let question: String
         var reply: String?
+        var sentAt: Date?
+        var receivedAt: Date?
+        var inputTokens: Int?
+        var outputTokens: Int?
+        var reasoning: String?
     }
     var id = UUID()
     let title: String
@@ -108,7 +113,7 @@ final class SlideChatModel: ObservableObject {
                 try jpeg.write(to: file, options: [.atomic, .completeFileProtection])
             } else { jpeg = try Data(contentsOf: file) }
             var next = thread
-            if !next.pending { next.turns.append(.init(question: text)) }
+            if !next.pending { next.turns.append(.init(question: text, sentAt: Date())) }
             next.updated = Date()
             do { try next.save(account) }
             catch {
@@ -126,7 +131,12 @@ final class SlideChatModel: ObservableObject {
                                                             endpoint: endpoint, configuration: config)
                     try Task.checkCancellation()
                     var completed = next
-                    completed.turns[completed.turns.count - 1].reply = answer
+                    let index = completed.turns.count - 1
+                    completed.turns[index].reply = answer.text
+                    completed.turns[index].receivedAt = Date()
+                    completed.turns[index].inputTokens = answer.input
+                    completed.turns[index].outputTokens = answer.output
+                    completed.turns[index].reasoning = answer.reasoning
                     completed.updated = Date()
                     thread = completed
                     try completed.save(account)
@@ -173,20 +183,25 @@ struct SlideChatView: View {
                     if !Task.isCancelled { editing = true }
                 }
             } else {
-                NavigationStack {
-                    conversation
-                        .navigationTitle("课件对话")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("关闭") { chat.cancel(); dismiss() } }
-                            ToolbarItem(placement: .primaryAction) {
-                                Button("AI 服务", systemImage: "slider.horizontal.3") { chat.settings = true }
-                                    .disabled(chat.busy)
+                ZStack {
+                    Color(uiColor: .systemBackground).ignoresSafeArea()
+                    NavigationStack {
+                        conversation
+                            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                            .navigationTitle("课件对话")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) { Button("关闭") { chat.cancel(); dismiss() } }
+                                ToolbarItem(placement: .primaryAction) {
+                                    Button("AI 服务", systemImage: "slider.horizontal.3") { chat.settings = true }
+                                        .disabled(chat.busy)
+                                }
                             }
-                        }
+                    }
                 }
             }
         }
+        .presentationBackground(chat.thread.turns.isEmpty ? Color.clear : Color(uiColor: .systemBackground))
         .sheet(isPresented: $chat.settings, onDismiss: { chat.updateHost() }) {
             NavigationStack {
                 AISettingsView().toolbar {
@@ -225,16 +240,7 @@ struct SlideChatView: View {
                         }.padding(12).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                     }.buttonStyle(.plain).disabled(chat.image == nil)
                     ForEach(chat.thread.turns) { turn in
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text(turn.question).textSelection(.enabled).padding(14)
-                                .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 20))
-                                .padding(.leading, 40).frame(maxWidth: .infinity, alignment: .trailing)
-                            if let reply = turn.reply {
-                                Label("AI 回答", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(.indigo)
-                                Text(reply).lineSpacing(5).textSelection(.enabled)
-                                    .contextMenu { Button("复制回答") { UIPasteboard.general.string = reply } }
-                            }
-                        }.id(turn.id)
+                        ChatTurnView(turn: turn).id(turn.id)
                     }
                     if chat.busy {
                         HStack { ProgressView("正在阅读课件…"); Spacer(); Button("停止") { chat.cancel() } }

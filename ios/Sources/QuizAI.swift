@@ -87,10 +87,10 @@ enum QuizAI {
                           "response_format": ["type": "json_object"],
                           "messages": [["role": "system", "content": prompt], ["role": "user", "content": content]] as [JSON]]
         let result = try await completion(body: body, endpoint: endpoint, configuration: configuration)
-        return try parse(result, question: q, nonce: nonce)
+        return try parse(result.text, question: q, nonce: nonce)
     }
 
-    static func completion(body: JSON, endpoint: URL, configuration: AIConfiguration) async throws -> String {
+    static func completion(body: JSON, endpoint: URL, configuration: AIConfiguration) async throws -> AICompletion {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.httpCookieStorage = nil
@@ -114,17 +114,33 @@ enum QuizAI {
             guard data.count < 2 * 1024 * 1024 else { throw RainError.invalid("AI 响应过大") }
             data.append(byte)
         }
+        return try decodeCompletion(data)
+    }
+
+    static func decodeCompletion(_ data: Data) throws -> AICompletion {
         guard let root = try JSONSerialization.jsonObject(with: data) as? JSON,
               let first = (root["choices"] as? [JSON])?.first, first.field("finish_reason") != "length",
               let message = first["message"] as? JSON, message.field("refusal").isEmpty else {
             throw RainError.invalid("AI 未返回完整答案")
         }
-        let result = message["content"] as? String ?? (message["content"] as? [JSON] ?? [])
+        var result = message["content"] as? String ?? (message["content"] as? [JSON] ?? [])
             .filter { $0.field("type") == "text" }.map { $0.field("text") }.joined()
-        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        var reasoning = ["reasoning_content", "reasoning", "reasoning_summary"].compactMap {
+            message.field($0).trimmingCharacters(in: .whitespacesAndNewlines).nonempty
+        }.first
+        result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.hasPrefix("<think>"), let end = result.range(of: "</think>") {
+            let trace = String(result[..<end.lowerBound].dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+            reasoning = reasoning ?? trace.nonempty
+            result = String(result[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !result.isEmpty else {
             throw RainError.invalid("AI 返回了空内容，请检查模型是否支持图片")
         }
-        return result
+        let usage = root["usage"] as? JSON ?? [:]
+        return AICompletion(text: result, reasoning: reasoning,
+            input: Int(usage.field("prompt_tokens")) ?? Int(usage.field("input_tokens")),
+            output: Int(usage.field("completion_tokens")) ?? Int(usage.field("output_tokens")))
     }
 
     static func parse(_ raw: String, question q: ClassroomQuestion, nonce: String) throws -> QuizSuggestion {
@@ -184,4 +200,12 @@ enum QuizAI {
         }
         return bytes as Data
     }
+}
+
+
+struct AICompletion {
+    let text: String
+    let reasoning: String?
+    let input: Int?
+    let output: Int?
 }
