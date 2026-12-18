@@ -97,19 +97,29 @@ struct AISettingsView: View {
         }.font(.subheadline).padding(.vertical, 6)
     }
 
+    private var address: Binding<String> {
+        Binding(get: { config.address }, set: { value in
+            if URL(string: config.address)?.host != URL(string: value)?.host { store.active.connection.key = "" }
+            store.active.connection.address = value
+            store.active.report = nil
+            models = []
+        })
+    }
+
     private var connection: some View {
         AppSection("服务配置") {
             TextField("配置别名（选填）", text: $store.active.name)
             Menu {
                 ForEach(providers.indices, id: \.self) { i in
                     Button(providers[i].0) {
+                        guard providers[i].1 != config.address else { return }
                         store.active.connection = AIConfiguration(address: providers[i].1)
                         store.active.report = nil
                         models = []
                     }
                 }
             } label: { LabeledContent("服务提供商", value: provider + "  ⌄").contentShape(Rectangle()) }
-            TextField("HTTPS 接口地址", text: $store.active.connection.address).keyboardType(.URL)
+            TextField("HTTPS 接口地址", text: address).keyboardType(.URL)
             HStack {
                 SecureField("API Key", text: $store.active.connection.key)
                 if !config.key.isEmpty { Button("清除") { store.active.connection.key = "" }.buttonStyle(.borderless) }
@@ -127,10 +137,6 @@ struct AISettingsView: View {
             Text("使用兼容 Chat Completions 的 HTTPS 接口。切换预设会清空当前密钥与模型。测试及获取模型会向上方地址发送密钥。").font(.footnote).foregroundStyle(.secondary)
         }
         .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .onChange(of: config.address) { before, after in
-            if URL(string: before)?.host != URL(string: after)?.host { store.active.connection.key = "" }
-            store.active.report = nil; models = []
-        }
         .onChange(of: config.model) { store.active.report = nil }
         .onChange(of: config.key) { store.active.report = nil; models = [] }
         .id(store.active.id)
@@ -277,6 +283,7 @@ private struct AISceneSettings: View {
                 }
             } else {
                 AppSection("习题与批量分析共用") {
+                    Toggle("优先显示课堂题目的已有答案", isOn: $prefs.preferSaved)
                     Toggle("自动保存到答案库", isOn: $prefs.saveAnswer)
                     Toggle("课堂建议展开解析", isOn: $prefs.expandAnswer)
                     SettingsPickerRow("解析详略", value: prefs.detail, selection: $prefs.detail) {

@@ -57,6 +57,7 @@ struct QuestionView: View {
     @State private var useImage = false
     @State private var settings = false
     @State private var localError: String?
+    @State private var stored: StoredAIAnswer?
     @State private var configuration: AIConfiguration?
     @State private var confirmRound: UUID?
     @Environment(\.scenePhase) private var scenePhase
@@ -76,6 +77,12 @@ struct QuestionView: View {
                     AppSection(q.kindLabel + " · 我的答案") { answer(q) }
                         .disabled(q.sending || q.submitted)
                     if let suggestion = model.suggestions[id], suggestion.round == q.round {
+                        if model.suggestions[id] == nil, let stored {
+                            AppSection("答案库 · 已有解析") {
+                                Text(stored.answer).font(.headline).textSelection(.enabled)
+                                Text(stored.reason).textSelection(.enabled)
+                            }
+                        }
                         suggestionSection(q)
                     }
                 } else if model.loading.contains(id) {
@@ -141,10 +148,19 @@ struct QuestionView: View {
             NavigationStack {
                 MaterialList {
                     if let q = model.question(id) {
+                        if model.suggestions[id] == nil, let stored {
+                            AppSection("答案库 · 已有解析") {
+                                Text(stored.answer).font(.headline).textSelection(.enabled)
+                                Text(stored.reason).textSelection(.enabled)
+                            }
+                        }
                         suggestionSection(q)
                         aiSection(q)
                     }
                     Button("AI 服务设置") { settings = true }
+                }
+                .task(id: model.question(id)?.round) {
+                    stored = model.question(id).flatMap { model.storedAnswer(for: $0) }
                 }
                 .appNavigationTitle("AI 分析")
                 .toolbar { Button("完成") { showAnalysis = false } }
@@ -257,7 +273,7 @@ struct QuestionView: View {
                     Button("取消分析") { model.cancelAnalysis() }
                 } else { Text("另一道题正在分析，请稍候") }
             } else {
-                Button("分析题目") {
+                Button(stored != nil || model.suggestions[id] != nil ? "重新分析" : "分析题目") {
                     do {
                         let config = try AIConfiguration.load(.quiz)
                         if config.address.isEmpty { settings = true; return }

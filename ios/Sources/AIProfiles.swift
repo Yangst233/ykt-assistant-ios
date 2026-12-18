@@ -80,6 +80,7 @@ struct AIPreferences: Codable {
     var pixels = 2048
     var history = true
     var shortcuts = "总结本页内容\n详细解释本页知识点\n提炼考试重点\n生成复习提纲\n用通俗语言解释\n根据本页出几道练习题"
+    var preferSaved = true
     var saveAnswer = true
     var expandAnswer = false
     var detail = "简短"

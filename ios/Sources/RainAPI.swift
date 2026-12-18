@@ -232,10 +232,10 @@ final class RainAPI {
                     exercises: SlideExercise.scan(rows))
     }
 
-    func slideImage(_ candidates: [String]) async throws -> Data {
+    func slideImage(_ candidates: [String], wifiOnly: Bool = false) async throws -> Data {
         var failure: Error = RainError.invalid("课件图片地址")
         for candidate in candidates {
-            do { return try await image(candidate) }
+            do { return try await image(candidate, wifiOnly: wifiOnly) }
             catch { try Task.checkCancellation(); failure = error }
         }
         throw failure
@@ -245,7 +245,7 @@ final class RainAPI {
         case slide, qr, avatar
     }
 
-    func image(_ raw: String, purpose: ImagePurpose = .slide) async throws -> Data {
+    func image(_ raw: String, purpose: ImagePurpose = .slide, wifiOnly: Bool = false) async throws -> Data {
         if purpose == .qr, raw.hasPrefix("data:image/"), raw.utf8.count <= 3 * 1024 * 1024,
            let comma = raw.firstIndex(of: ","), raw[..<comma].hasSuffix(";base64"),
            let data = Data(base64Encoded: String(raw[raw.index(after: comma)...])) { return data }
@@ -262,6 +262,7 @@ final class RainAPI {
                 throw RainError.invalid("图片地址")
             }
             var request = headers(url, authenticated: purpose != .avatar)
+            if wifiOnly { request.allowsCellularAccess = false }
             request.setValue("image/*", forHTTPHeaderField: "Accept")
             if purpose == .avatar { request.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
             if purpose == .qr || purpose == .avatar {

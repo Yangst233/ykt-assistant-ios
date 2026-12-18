@@ -91,7 +91,7 @@ final class SlideChatModel: ObservableObject {
     @Published private(set) var host = ""
     let account: String
     let image: UIImage?
-    private let historyEnabled: Bool
+    private(set) var historyEnabled: Bool
     private var temporaryJPEG: Data?
     private var temporaryFiles: [ChatFile] = []
     private var task: Task<Void, Never>?
@@ -106,6 +106,10 @@ final class SlideChatModel: ObservableObject {
     }
 
     func updateHost() {
+        if thread.turns.isEmpty {
+            historyEnabled = AIPreferences.current.history
+            if files.isEmpty { includePage = AIPreferences.current.attach }
+        }
         let config = try? AIConfiguration.load()
         host = (try? config?.endpoint().host) ?? ""
         deepSeek = host == "api.deepseek.com" || config?.model.lowercased().contains("deepseek") == true
@@ -138,8 +142,8 @@ final class SlideChatModel: ObservableObject {
                 }
                 if historyEnabled { try jpeg.write(to: file, options: [.atomic, .completeFileProtection]) }
                 else { temporaryJPEG = jpeg }
-            } else if let temporaryJPEG { jpeg = temporaryJPEG
-            } else { jpeg = try Data(contentsOf: file) }
+            } else if let temporaryJPEG { jpeg = temporaryJPEG }
+            else { jpeg = try Data(contentsOf: file) }
             var next = thread
             let extras: [ChatFile]
             if next.pending, let turn = next.turns.last {
@@ -346,6 +350,7 @@ struct SlideChatView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
+            if !chat.historyEnabled { Label("临时对话 · 关闭后不保存", systemImage: "eye.slash").font(.caption) }
             if chat.host.isEmpty {
                 Button("配置支持图片的 AI 服务") { chat.settings = true }.font(.subheadline)
             } else {

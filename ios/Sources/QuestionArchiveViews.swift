@@ -396,7 +396,7 @@ struct BatchAnalysisView: View {
                         do {
                             try Task.checkCancellation()
                             if prefs.wifi, !(await AIWiFi.available()) { throw RainError.invalid("批量分析需要 Wi-Fi") }
-                            let image = images && !q.imageURLs.isEmpty ? try await api.slideImage(q.imageURLs) : nil
+                            let image = images && !q.imageURLs.isEmpty ? try await api.slideImage(q.imageURLs, wifiOnly: prefs.wifi) : nil
                             let result = try await QuizAI.analyze(q, configuration: configuration, image: image, account: account, batch: true)
                             try Task.checkCancellation()
                             guard runID == id else { return }

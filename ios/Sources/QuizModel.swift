@@ -239,6 +239,14 @@ final class QuizModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func storedAnswer(for q: ClassroomQuestion) -> StoredAIAnswer? {
+        guard let api, let lesson, AIPreferences.current.preferSaved, q.specification != nil else { return nil }
+        let id = "live:\(lesson.id):\(q.presentation):\(q.id)"
+        return StoredAIAnswer.read(account: api.service.rawValue + ":" + api.userID).first {
+            $0.id == id && $0.answered && $0.question == q.previewText && $0.options == q.optionLines
+        }
+    }
+
     func analyze(_ id: String, round: UUID, config: AIConfiguration, image: Bool) {
         guard let api, let q = question(id), q.round == round, !q.sending, !q.submitted, tasks["ai"] == nil else { return }
         let scope = epoch

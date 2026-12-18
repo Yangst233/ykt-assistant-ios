@@ -106,6 +106,7 @@ struct ThinkingIndicator: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
                     if trace.isEmpty { Text("等待模型返回思考内容…") }
+                    else if !AIPreferences.current.markdown { Text(trace).textSelection(.enabled) }
                     else {
                         let markdown = ChatMarkdown(trace)
                         markdown
@@ -124,7 +125,7 @@ struct ThinkingIndicator: View {
         .animation(reduced ? nil : .timingCurve(0.3, 0.9, 0.3, 1, duration: 0.5), value: expanded)
         .animation(reduced ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.5), value: active)
         .onChange(of: active) { _, running in
-            expanded = false
+            expanded = AIPreferences.current.expand
             if running { start = Date(); finish = nil }
             else {
                 if !reduced { finish = Date() }
