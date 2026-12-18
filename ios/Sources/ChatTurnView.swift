@@ -2,6 +2,9 @@ import SwiftUI
 
 struct ChatTurnView: View {
     let turn: SlideThread.Turn
+    var active = false
+    var partial: AICompletion?
+    var elapsed: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -11,20 +14,18 @@ struct ChatTurnView: View {
                     .padding(.leading, 36)
                 MessageActions(text: turn.question, date: turn.sentAt, count: turn.inputTokens, input: true)
             }.frame(maxWidth: .infinity, alignment: .trailing)
-            if let reply = turn.reply {
+            let trace = turn.reasoning ?? partial?.reasoning ?? ""
+            let thinking = active && (partial?.text.isEmpty ?? true)
+            if thinking || !trace.isEmpty {
+                ThinkingIndicator(active: thinking, trace: trace, seconds: turn.thinkingSeconds ?? elapsed)
+            }
+            if let reply = turn.reply ?? partial?.text, !reply.isEmpty {
                 Label("AI 回答", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(.indigo)
-                if let reasoning = turn.reasoning, !reasoning.isEmpty {
-                    DisclosureGroup {
-                        ChatMarkdown(reasoning).font(.subheadline).foregroundStyle(.secondary)
-                            .padding(.top, 10).frame(maxWidth: .infinity, alignment: .leading)
-                    } label: {
-                        Label("思考过程", systemImage: "brain").font(.subheadline.weight(.medium))
-                    }
-                    .padding(14)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                }
                 ChatMarkdown(reply)
-                MessageActions(text: reply, date: turn.receivedAt, count: turn.outputTokens, input: false)
+                if !active {
+                    if turn.reply == nil { Text("回答未完成").font(.caption).foregroundStyle(.secondary) }
+                    MessageActions(text: reply, date: turn.receivedAt, count: turn.outputTokens, input: false)
+                }
             }
         }
     }

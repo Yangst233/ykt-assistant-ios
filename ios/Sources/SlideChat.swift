@@ -17,6 +17,7 @@ struct SlideThread: Codable, Identifiable {
         var inputTokens: Int?
         var outputTokens: Int?
         var reasoning: String?
+        var thinkingSeconds: Int?
     }
     var id = UUID()
     let title: String
@@ -70,6 +71,8 @@ struct SlideThread: Codable, Identifiable {
 final class SlideChatModel: ObservableObject {
     @Published private(set) var thread: SlideThread
     @Published private(set) var busy = false
+    @Published private(set) var partial: AICompletion?
+    @Published private(set) var thinkingSeconds: Int?
     @Published var error: String?
     @Published var draft = ""
     @Published var settings = false
@@ -123,12 +126,21 @@ final class SlideChatModel: ObservableObject {
             thread = next
             draft = ""
             error = nil
+            partial = nil
+            thinkingSeconds = nil
             busy = true
+            let started = Date()
             task = Task {
                 defer { busy = false; task = nil }
                 do {
-                    let answer = try await QuizAI.completion(body: next.payload(model: config.model, jpeg: jpeg),
-                                                            endpoint: endpoint, configuration: config)
+                    let answer = try await QuizAI.conversation(body: next.payload(model: config.model, jpeg: jpeg),
+                                                                endpoint: endpoint, configuration: config) { [weak self] chunk in
+                        guard let self, !Task.isCancelled else { return }
+                        if !chunk.text.isEmpty && self.thinkingSeconds == nil {
+                            self.thinkingSeconds = max(0, Int(Date().timeIntervalSince(started).rounded()))
+                        }
+                        self.partial = chunk
+                    }
                     try Task.checkCancellation()
                     var completed = next
                     let index = completed.turns.count - 1
@@ -137,6 +149,10 @@ final class SlideChatModel: ObservableObject {
                     completed.turns[index].inputTokens = answer.input
                     completed.turns[index].outputTokens = answer.output
                     completed.turns[index].reasoning = answer.reasoning
+                    if answer.reasoning != nil {
+                        completed.turns[index].thinkingSeconds = thinkingSeconds ?? max(0, Int(Date().timeIntervalSince(started).rounded()))
+                    }
+                    partial = nil
                     completed.updated = Date()
                     thread = completed
                     try completed.save(account)
@@ -155,6 +171,7 @@ struct SlideChatView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editing: Bool
     @State private var showPage = false
+    @State private var followingOutput = true
 
     init(account: String, thread: SlideThread, original: UIImage? = nil) {
         _chat = StateObject(wrappedValue: SlideChatModel(account: account, thread: thread, image: original))
@@ -240,14 +257,35 @@ struct SlideChatView: View {
                         }.padding(12).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                     }.buttonStyle(.plain).disabled(chat.image == nil)
                     ForEach(chat.thread.turns) { turn in
-                        ChatTurnView(turn: turn).id(turn.id)
+                        ChatTurnView(turn: turn, active: turn.reply == nil && chat.busy,
+                                     partial: turn.reply == nil ? chat.partial : nil,
+                                     elapsed: turn.reply == nil ? chat.thinkingSeconds : nil).id(turn.id)
                     }
-                    if chat.busy {
-                        HStack { ProgressView("正在阅读课件…"); Spacer(); Button("停止") { chat.cancel() } }
-                    }
+                    Color.clear.frame(height: 1).id("chatEnd")
                 }.padding()
             }
             .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
+                if chat.busy && value.translation.height > 10 { followingOutput = false }
+            })
+            .overlay(alignment: .bottomTrailing) {
+                if !followingOutput && chat.busy {
+                    Button {
+                        followingOutput = true
+                        proxy.scrollTo("chatEnd", anchor: .bottom)
+                    } label: {
+                        Image(systemName: "arrow.down").frame(width: 44, height: 44)
+                    }.accessibilityLabel("跟随最新回答").buttonStyle(.bordered).buttonBorderShape(.circle)
+                }
+            }
+            .onChange(of: chat.busy) { _, busy in
+                if busy { followingOutput = true }
+                else if followingOutput { proxy.scrollTo("chatEnd", anchor: .bottom) }
+            }
+            .onChange(of: chat.partial?.text) { _, value in
+                guard followingOutput, let value, !value.isEmpty else { return }
+                proxy.scrollTo("chatEnd", anchor: .bottom)
+            }
             .onChange(of: chat.thread.turns.count, initial: true) { _, _ in
                 if let last = chat.thread.turns.last { proxy.scrollTo(last.id, anchor: .top) }
             }
@@ -264,7 +302,9 @@ struct SlideChatView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if chat.thread.pending {
-                if !chat.busy { Button("重新发送上一个问题") { chat.send() }.buttonStyle(.bordered) }
+                if chat.busy {
+                    Button("停止生成", systemImage: "stop.circle") { chat.cancel() }.buttonStyle(.bordered)
+                } else { Button("重新发送上一个问题") { chat.send() }.buttonStyle(.bordered) }
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "sparkles").font(.title2)

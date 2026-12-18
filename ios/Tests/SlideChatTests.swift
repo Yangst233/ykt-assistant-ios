@@ -2,6 +2,33 @@ import XCTest
 @testable import RainAssistant
 
 final class SlideChatTests: XCTestCase {
+    func testStreamSeparatesThinkingAndText() throws {
+        var stream = SlideStream()
+        try stream.consume(#"{"choices":[{"delta":{"reasoning_content":"分析"}}]}"#)
+        XCTAssertEqual(stream.snapshot.reasoning, "分析")
+        XCTAssertTrue(stream.snapshot.text.isEmpty)
+        try stream.consume(#"{"choices":[{"delta":{"content":"前"}}]}"#)
+        XCTAssertEqual(stream.snapshot.text, "前")
+        try stream.consume(#"{"choices":[{"delta":{"content":"后"},"finish_reason":"stop"}]}"#)
+        try stream.consume(#"{"choices":[],"usage":{"prompt_tokens":85,"completion_tokens":14}}"#)
+        try stream.consume("[DONE]")
+        XCTAssertEqual(stream.snapshot.text, "前后")
+        XCTAssertTrue(stream.done && stream.finished)
+        XCTAssertEqual(stream.snapshot.output, 14)
+    }
+
+    func testSplitThinkTags() throws {
+        var stream = SlideStream()
+        for value in ["<thi", "nk>测试</th", "ink>"] {
+            try stream.consume(#"{"choices":[{"delta":{"content":"\#(value)"}}]}"#)
+            XCTAssertTrue(stream.snapshot.text.isEmpty)
+        }
+        XCTAssertEqual(stream.snapshot.reasoning, "测试")
+        try stream.consume(#"{"choices":[{"delta":{"content":"回答"}}]}"#)
+        XCTAssertEqual(stream.snapshot.text, "回答")
+        XCTAssertThrowsError(try stream.consume(#"{"error":{"message":"failed"}}"#))
+    }
+
     func testCompactTokenUnits() {
         XCTAssertEqual(TokenDisplay.compact(0), "0")
         XCTAssertEqual(TokenDisplay.compact(999), "999")
