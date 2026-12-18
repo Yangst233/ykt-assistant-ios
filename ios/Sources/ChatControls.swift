@@ -3,7 +3,7 @@ import SwiftUI
 extension ChatEffort {
     static func step(at fraction: CGFloat) -> Self {
         let last = allCases.count - 1
-        return allCases[Int((min(1, max(0, fraction)) * CGFloat(last)).rounded())]
+        return allCases[Int((Swift.min(1, Swift.max(0, fraction)) * CGFloat(last)).rounded())]
     }
     var fraction: CGFloat {
         CGFloat(Self.allCases.firstIndex(of: self) ?? 0) / CGFloat(Self.allCases.count - 1)
