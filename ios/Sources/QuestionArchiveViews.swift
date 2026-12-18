@@ -41,6 +41,7 @@ struct HistoricalQuestionsView: View {
     let account: String
     let lessonID: String
     let presentations: [JSON]
+    var courseName = ""
     @State private var batch: [ArchivedQuestion] = []
     @State private var problems: [String] = []
     @State private var loading = true
@@ -117,7 +118,8 @@ struct HistoricalQuestionsView: View {
                     let page = slide.field("index").nonempty ?? String(offset + 1)
                     let question = ClassroomQuestion(id: problemID, presentation: id, eventTime: 0,
                                                      specification: spec, slide: slide)
-                    results.append(.init(id: key, title: "\(title) · 第 \(page) 页", question: question))
+                    let prefix = courseName.isEmpty || courseName == title ? "" : courseName + " · "
+                    results.append(.init(id: key, title: "\(prefix)\(title) · 第 \(page) 页", question: question))
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -201,7 +203,7 @@ extension ClassroomQuestion {
 
 struct StoredAIAnswer: Codable, Identifiable {
     let id: String
-    let title: String
+    var title: String
     let question: String
     let answer: String
     let reason: String
@@ -396,6 +398,7 @@ struct BatchAnalysisView: View {
 
 struct AIAnswerLibrary: View {
     let account: String?
+    var lessonIDs: Set<String>? = nil
     @State private var search = ""
     @State private var filter = 0
     @State private var source = ""
@@ -403,7 +406,25 @@ struct AIAnswerLibrary: View {
     @State private var pending: StoredAIAnswer?
     @State private var error: String?
 
-    private var matches: [StoredAIAnswer] {
+    @EnvironmentObject private var app: AppModel
+
+    private var displayed: [StoredAIAnswer] {
+        let names = app.lessonCourseNames
+        return answers.filter { record in
+            guard let lessonIDs else { return true }
+            return CourseItem.belongs(record.id, to: lessonIDs)
+        }.map { entry in
+            let parts = entry.id.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count >= 4, parts[0] == "live" else { return entry }
+            let lesson = String(parts[1])
+            guard entry.source == "课堂 " + lesson || entry.source == "课堂习题" else { return entry }
+            var copy = entry
+            copy.title = (names[lesson] ?? "课堂习题") + String(entry.title.dropFirst(entry.source.count))
+            return copy
+        }
+    }
+
+    private func matches(_ answers: [StoredAIAnswer]) -> [StoredAIAnswer] {
         answers.filter { entry in
             let fields = [entry.title, entry.question, entry.answer, entry.reason] + (entry.options ?? [])
             return (filter == 0 || entry.answered == (filter == 1)) &&
@@ -414,9 +435,10 @@ struct AIAnswerLibrary: View {
 
     var body: some View {
         MaterialList {
-            if answers.isEmpty {
+            let entries = displayed
+            if entries.isEmpty {
                 ContentUnavailableView("暂无分析记录", systemImage: "tray",
-                    description: Text("单题和批量分析结果会自动保存在本机。"))
+                    description: Text(lessonIDs == nil ? "单题和批量分析结果会自动保存在本机。" : "仅显示已关联课堂的分析。可在课程详情加载更早的动态。"))
             } else {
                 AppSection("筛选") {
                     Picker("分析状态", selection: $filter) {
@@ -427,7 +449,7 @@ struct AIAnswerLibrary: View {
                     Menu {
                         Picker("来源", selection: $source) {
                             Text("全部来源").tag("")
-                            ForEach(Set(answers.map(\.source)).sorted(), id: \.self) { Text($0).tag($0) }
+                            ForEach(Set(entries.map(\.source)).sorted(), id: \.self) { Text($0).tag($0) }
                         }
                     } label: {
                         HStack {
@@ -438,7 +460,7 @@ struct AIAnswerLibrary: View {
                         }.contentShape(Rectangle())
                     }
                 }
-                let rows = matches
+                let rows = matches(entries)
                 if rows.isEmpty {
                     ContentUnavailableView("没有匹配的记录", systemImage: "magnifyingglass")
                     Button("清除筛选") { search = ""; source = ""; filter = 0 }

@@ -87,6 +87,10 @@ struct ClassroomDetailView: View {
                 let value = try await api.classroomReport(.info, lessonID: route.id)
                 try Task.checkCancellation()
                 info = value
+                if model.lesson?.id == route.id {
+                    model.quiz.courseName = route.courseName.nonempty ?? value.field("courseName").nonempty
+                        ?? model.quiz.courseName.nonempty ?? value.field("lessonName")
+                }
             } catch {
                 // Course metadata remains usable when the server hasn't made the report available yet.
             }

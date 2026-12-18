@@ -86,6 +86,11 @@ enum QuizAI {
         let body: JSON = ["model": configuration.model.trimmingCharacters(in: .whitespacesAndNewlines), "stream": false,
                           "response_format": ["type": "json_object"],
                           "messages": [["role": "system", "content": prompt], ["role": "user", "content": content]] as [JSON]]
+        let result = try await completion(body: body, endpoint: endpoint, configuration: configuration)
+        return try parse(result, question: q, nonce: nonce)
+    }
+
+    static func completion(body: JSON, endpoint: URL, configuration: AIConfiguration) async throws -> String {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.httpCookieStorage = nil
@@ -116,7 +121,10 @@ enum QuizAI {
         }
         let result = message["content"] as? String ?? (message["content"] as? [JSON] ?? [])
             .filter { $0.field("type") == "text" }.map { $0.field("text") }.joined()
-        return try parse(result, question: q, nonce: nonce)
+        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RainError.invalid("AI 返回了空内容，请检查模型是否支持图片")
+        }
+        return result
     }
 
     static func parse(_ raw: String, question q: ClassroomQuestion, nonce: String) throws -> QuizSuggestion {

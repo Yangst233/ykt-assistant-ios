@@ -24,6 +24,8 @@ struct DeckView: View {
     @StateObject private var preloadStore = PPTPreloadStore()
     @State private var index = 0
     @State private var image: UIImage?
+    @State private var displayedKey: String?
+    @State private var question: SlideQuestion?
     @State private var error: String?
     @EnvironmentObject private var exports: CoursewareExport
     @State private var automaticShare: ExportShare?
@@ -71,6 +73,7 @@ struct DeckView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { askAI.labelStyle(.titleAndIcon) }
                 ToolbarItem(placement: .primaryAction) { readerMenu }
             }
             .onChange(of: deck.id, initial: true) { _, _ in
@@ -90,6 +93,7 @@ struct DeckView: View {
                 let current = index
                 guard let key = cacheKey(for: current) else { image = nil; return }
                 if let cached = cachedPage(key) {
+                    displayedKey = key
                     image = cached
                     await preloadPages(after: current)
                     return
@@ -101,6 +105,7 @@ struct DeckView: View {
                     guard let bitmap = UIImage(data: data) else { throw RainError.invalid("课件图片") }
                     appearance.cachePPTImage(bitmap, key: key)
                     if appearance.cachePPT && appearance.pptPreload == .entire { preloadStore.store(data, key: key) }
+                    displayedKey = key
                     image = bitmap
                     await preloadPages(after: current)
                 } catch {
@@ -146,6 +151,10 @@ struct DeckView: View {
                 downloaded = false
                 guard deck.localPages == nil, let dir = try? OfflineStorage.directory(api.service.rawValue + ":" + api.userID) else { return }
                 downloaded = OfflineStorage.decks(dir).contains { $0.sourceKey == deck.offlineSourceKey }
+            }
+            .fullScreenCover(item: $question) { snapshot in
+                SlideChatView(account: snapshot.account, thread: snapshot.thread, original: snapshot.image)
+                    .presentationBackground(.clear)
             }
             .sheet(isPresented: $pagePicker) {
                 PageBrowser(deck: deck, api: api, current: index) { page in
@@ -243,6 +252,17 @@ struct DeckView: View {
                 appearance.cachePPTImage(bitmap, key: key)
             }
         }
+    }
+
+    private var askAI: some View {
+        Button {
+            guard let image, displayedKey == slideCacheKey else { return }
+            question = SlideQuestion(account: api.service.rawValue + ":" + api.userID,
+                thread: SlideThread(title: deck.title, page: index + 1), image: image)
+        } label: {
+            Label("问 AI", systemImage: "sparkles").fixedSize()
+        }
+        .disabled(image == nil || displayedKey != slideCacheKey)
     }
 
     private var readerMenu: some View {
@@ -411,6 +431,7 @@ struct DeckView: View {
                             .accessibilityAction(named: Text("隐藏播放器控件")) {
                                 controlsVisible = false
                             }
+                        askAI.modifier(ReaderControlButton())
                         readerMenu.modifier(ReaderControlButton())
                     }
                     .padding(.horizontal, 8)

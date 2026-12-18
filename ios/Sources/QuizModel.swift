@@ -82,6 +82,8 @@ final class QuizModel: ObservableObject {
     @Published private(set) var analyzingID: String?
     private var api: RainAPI?
     private var lesson: Lesson?
+    var courseName = ""
+    private var questionSource: String { courseName.nonempty ?? "课堂习题" }
     private var tasks: [String: Task<Void, Never>] = [:]
     private var extensions: Set<String> = []
     private var activeID = ""
@@ -95,6 +97,7 @@ final class QuizModel: ObservableObject {
         epoch = UUID()
         self.api = api
         self.lesson = lesson
+        courseName = ""
         questions = []
         loading = []
         extensions = []
@@ -173,7 +176,7 @@ final class QuizModel: ObservableObject {
             question.specification = spec
             question.slide = slide
             let id = "live:\(lesson.id):\(q.presentation):\(q.id)"
-            results.append(.init(id: id, title: "课堂 \(lesson.id) · 题目 \(offset + 1)", question: question))
+            results.append(.init(id: id, title: "\(questionSource) · 题目 \(offset + 1)", question: question))
         }
         try Task.checkCancellation()
         guard epoch == scope else { throw CancellationError() }
@@ -252,7 +255,7 @@ final class QuizModel: ObservableObject {
                 suggestions[id] = result
                 if let lesson, let index = questions.firstIndex(where: { $0.id == id }) {
                     let item = ArchivedQuestion(id: "live:\(lesson.id):\(q.presentation):\(id)",
-                        title: "课堂 \(lesson.id) · 题目 \(index + 1)", question: q)
+                        title: "\(questionSource) · 题目 \(index + 1)", question: q)
                     do {
                         try StoredAIAnswer.record(item, result, config.model)
                             .save(account: api.service.rawValue + ":" + api.userID)

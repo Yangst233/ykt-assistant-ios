@@ -178,17 +178,11 @@ final class AppModel: ObservableObject {
 
     func loadAccountAvatar() async {
         guard let api, let account = accounts.first(where: { $0.id == selected }) else { return }
-        var candidates = account.avatarURLs
-        if candidates == nil {
-            guard let profile = try? await api.profile(expectedUserID: account.userID), !Task.isCancelled,
-                  self.api === api, let index = accounts.firstIndex(where: { $0.id == account.id }) else { return }
-            let urls = Self.avatarURLs(from: profile)
-            candidates = urls
-            var updated = accounts
-            updated[index].avatarURLs = urls
-            if (try? Vault.write(updated)) != nil { accounts = updated }
-        }
-        for address in candidates ?? [] {
+        let profile = try? await api.profile(expectedUserID: account.userID)
+        guard !Task.isCancelled, self.api === api, selected == account.id else { return }
+        let fresh = profile.map { Self.avatarURLs(from: $0) } ?? []
+        let cached = account.avatarURLs ?? []
+        for address in fresh + cached.filter({ !fresh.contains($0) }) {
             guard !Task.isCancelled else { return }
             guard let data = try? await api.image(address, purpose: .avatar),
                   let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -198,6 +192,12 @@ final class AppModel: ObservableObject {
                     kCGImageSourceThumbnailMaxPixelSize: 160
                   ] as CFDictionary) else { continue }
             guard self.api === api, !Task.isCancelled else { return }
+            if fresh.contains(address), fresh != cached,
+               let index = accounts.firstIndex(where: { $0.id == account.id }) {
+                var updated = accounts
+                updated[index].avatarURLs = fresh
+                if (try? Vault.write(updated)) != nil { accounts = updated }
+            }
             accountAvatar = UIImage(cgImage: thumbnail)
             return
         }
@@ -340,11 +340,27 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var lessonCourseNames: [String: String] {
+        var names: [String: String] = [:]
+        for row in feed where row.field("coursewareType") == "14" {
+            if let name = row.field("courseName").nonempty { names[row.field("coursewareId")] = name }
+        }
+        for row in live {
+            let course = courses.first { $0.field("course_id") == row.field("courseId") }
+            if let name = course?.field("course_name").nonempty ?? row.field("courseName").nonempty {
+                names[row.field("lessonId")] = name
+            }
+        }
+        if let lesson, let name = quiz.courseName.nonempty { names[lesson.id] = name }
+        return names
+    }
+
     private func open(_ lesson: Lesson) {
         danmu.reset()
         disconnect()
         self.lesson = lesson
         quiz.bind(api: api, lesson: lesson)
+        quiz.courseName = lessonCourseNames[lesson.id] ?? ""
         isLessonFinished = false
         presentation = ""
         livePage = ""

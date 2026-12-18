@@ -2,7 +2,16 @@ import SwiftUI
 
 struct OfflineDeckLibrary: View {
     typealias Record = OfflineStorage.SavedDeck
+    private static let chineseDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy年MM月dd日"
+        return formatter
+    }()
     @ObservedObject var model: AppModel
+    var lessonIDs: Set<String>? = nil
     @EnvironmentObject private var queue: OfflineDownloadQueue
     @EnvironmentObject private var export: CoursewareExport
     @State private var records: [Record] = []
@@ -29,7 +38,7 @@ struct OfflineDeckLibrary: View {
         MaterialList {
             if records.isEmpty {
                 ContentUnavailableView("暂无离线课件", systemImage: "books.vertical",
-                    description: Text("在播放器中选择「保存至离线课件库」。"))
+                    description: Text(lessonIDs == nil ? "在播放器中选择「保存至离线课件库」。" : "仅显示已关联课堂的课件。可在课程详情加载更早的动态，或进入完整离线库查看。"))
             } else if filtered.isEmpty { ContentUnavailableView.search(text: search) }
             else if let directory, let api = model.api {
                 if grid {
@@ -93,7 +102,7 @@ struct OfflineDeckLibrary: View {
                     Text(record.title).appTextStyle(.contentTitle)
                     Text("\(record.count) 页 · \(ByteCountFormatter.string(fromByteCount: Int64(record.bytes), countStyle: .file))")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(record.date, style: .date).font(.caption).foregroundStyle(.secondary)
+                    Text(Self.chineseDate.string(from: record.date)).font(.caption).foregroundStyle(.secondary)
                 }
                 if !grid { Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -121,7 +130,10 @@ struct OfflineDeckLibrary: View {
         do {
             let folder = try OfflineStorage.directory(account)
             directory = folder
-            records = OfflineStorage.decks(folder)
+            records = OfflineStorage.decks(folder).filter { record in
+                guard let lessonIDs else { return true }
+                return CourseItem.belongs(record.sourceKey, to: lessonIDs)
+            }
         } catch { model.error = error.localizedDescription }
     }
 

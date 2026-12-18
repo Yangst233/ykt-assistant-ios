@@ -15,6 +15,7 @@ struct RainApp: App {
     var body: some Scene {
         WindowGroup {
             Home(model: model)
+                .environmentObject(model)
                 .environmentObject(appearance)
                 .environmentObject(exports)
                 .environmentObject(offlineDownloads)
@@ -27,6 +28,7 @@ struct RainApp: App {
 @MainActor
 struct Home: View {
     @ObservedObject var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("automaticallySaveCourseware") private var automaticallySaveCourseware = false
     @EnvironmentObject private var appearance: AppAppearance
     @EnvironmentObject private var exports: CoursewareExport
@@ -37,7 +39,6 @@ struct Home: View {
     @State private var activityPath: [ActivityClassroomRoute] = []
     @State private var showingJoin = false
     @State private var pendingJoin: String?
-    @State private var classroomSearch = ""
     @EnvironmentObject private var downloads: OfflineDownloadQueue
     @State private var feedSearch = ""
     @State private var removing: Account?
@@ -67,12 +68,12 @@ struct Home: View {
             .tabItem { Label("正在上课", systemImage: "play.circle") }
             .tag(HomeTab.live)
             NavigationStack {
-                allClassrooms.appRootNavigationTitle("所有课堂").toolbar {
+                CourseLibrary(model: model).appRootNavigationTitle("所有课堂").toolbar {
                     requestToolbar
-                    courseRefreshToolbar
                     accountAvatarToolbar
                 }
             }
+            .id(model.selected)
             .tabItem { Label("所有课堂", systemImage: "books.vertical") }
             .tag(HomeTab.all)
             NavigationStack(path: $activityPath) {
@@ -121,7 +122,8 @@ struct Home: View {
         .task(id: model.api.map(ObjectIdentifier.init)) {
             await model.refreshFeed(reset: true)
         }
-        .task(id: model.api.map(ObjectIdentifier.init)) {
+        .task(id: scenePhase == .background ? nil : model.api.map(ObjectIdentifier.init)) {
+            guard scenePhase != .background else { return }
             await model.loadAccountAvatar()
         }
         .overlay {
@@ -256,39 +258,6 @@ struct Home: View {
                 if !Task.isCancelled { copied = false }
             }
         }
-        .refreshable { model.run { try await model.loadCourses() } }
-    }
-
-    private var allClassrooms: some View {
-        MaterialList {
-            if model.selected == nil {
-                ContentUnavailableView("请先登录", systemImage: "person.crop.circle.badge.exclamationmark")
-            } else {
-                let query = classroomSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-                let matches = model.courses.indices.filter { index in
-                    let row = model.courses[index]
-                    return query.isEmpty || ["course_name", "classroom_name", "course_id"]
-                        .contains { row.field($0).localizedStandardContains(query) }
-                }
-                if matches.isEmpty && !model.busy {
-                    if query.isEmpty {
-                        ContentUnavailableView("暂无课程", systemImage: "books.vertical")
-                    } else {
-                        ContentUnavailableView.search(text: query)
-                    }
-                }
-                ForEach(matches, id: \.self) { index in
-                    let row = model.courses[index]
-                    VStack(alignment: .leading) {
-                        Text(row.field("course_name").nonempty ?? row.field("course_id")).appTextStyle(.contentTitle)
-                        if let room = row.field("classroom_name").nonempty { Text(room).appTextStyle(.secondary, fallback: .secondary) }
-                    }
-                }
-            }
-        }
-        .wallpaperSurface()
-        .searchable(text: $classroomSearch, prompt: "搜索课程或班级")
-        .onChange(of: model.selected) { _, _ in classroomSearch = "" }
         .refreshable { model.run { try await model.loadCourses() } }
     }
 
@@ -450,6 +419,9 @@ struct Home: View {
                 SettingsLink("下载列表", "arrow.down.circle.fill", .blue, count: downloads.entries.filter {
                     $0.account == model.selected && ($0.status == .queued || $0.status == .downloading)
                 }.count) { OfflineDownloadList(model: model) }
+                SettingsLink("AI 对话记录", "bubble.left.and.bubble.right.fill", .purple) {
+                    SlideChatHistory(account: model.selected).id(model.selected)
+                }
                 SettingsLink("AI 答案库", "tray.full.fill", .indigo) { AIAnswerLibrary(account: model.selected) }
             }
             AppSection("设置") {

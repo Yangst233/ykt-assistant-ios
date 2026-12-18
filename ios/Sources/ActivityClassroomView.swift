@@ -33,7 +33,8 @@ struct ActivityClassroomView: View {
                 if !presentations.isEmpty {
                     AppSection("习题") {
                         NavigationLink {
-                            HistoricalQuestionsView(api: api, account: account, lessonID: route.id, presentations: presentations)
+                            HistoricalQuestionsView(api: api, account: account, lessonID: route.id, presentations: presentations,
+                                courseName: model.lessonCourseNames[route.id] ?? info?.field("courseName").nonempty ?? route.title)
                         } label: { NavigationRowLabel { Label("历史习题", systemImage: "questionmark.bubble") } }
                         .glassNavigationInteraction()
                     }

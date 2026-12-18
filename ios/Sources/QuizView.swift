@@ -338,7 +338,7 @@ struct AISettingsView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             Section {
-                Text("使用支持 JSON 模式的 OpenAI 兼容 Chat Completions 接口。只有确认分析后才发送题目。")
+                Text("使用 OpenAI 兼容 Chat Completions 接口。课堂分析需支持 JSON 模式，PPT 对话需使用支持图片的模型。发送时会附带所选页面和最近的对话。")
             }
         }
         .wallpaperSurface()

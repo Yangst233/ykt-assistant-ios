@@ -127,7 +127,7 @@ final class RainAPI {
         target.queryItems = query.isEmpty ? nil : query
         guard let url = target.url else { throw RainError.invalid("URL") }
         var request = headers(url)
-        if path == "/api/v3/user/login/pre-info" {
+        if path == "/api/v3/user/login/pre-info" || path == "/v/course_meta/user_info" {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         }
@@ -263,8 +263,8 @@ final class RainAPI {
             }
             var request = headers(url, authenticated: purpose != .avatar)
             request.setValue("image/*", forHTTPHeaderField: "Accept")
-            if purpose == .avatar { request.timeoutInterval = 8 }
-            if purpose == .qr {
+            if purpose == .avatar { request.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
+            if purpose == .qr || purpose == .avatar {
                 request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.timeoutInterval = 8
             }
