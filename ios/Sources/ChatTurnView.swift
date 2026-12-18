@@ -23,7 +23,7 @@ struct ChatTurnView: View {
                 ThinkingIndicator(active: thinking, trace: trace, seconds: turn.thinkingSeconds ?? elapsed)
             }
             if let reply = turn.reply ?? partial?.text, !reply.isEmpty {
-                if AIPreferences.current.markdown { ChatMarkdown(reply) }
+                if AIPreferences.current.markdown { ChatMarkdown(reply, streaming: active) }
                 else { Text(reply).textSelection(.enabled) }
                 if !active {
                     if turn.reply == nil { Text("回答未完成").font(.caption).foregroundStyle(.secondary) }
@@ -97,7 +97,12 @@ struct ChatMarkdown: View {
         case table([[String]])
     }
     let blocks: [Block]
-    init(_ text: String) { blocks = Self.parse(text) }
+    let streaming: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    init(_ text: String, streaming: Bool = false) {
+        blocks = Self.parse(text)
+        self.streaming = streaming
+    }
 
     static func inline(_ text: String) -> AttributedString {
         // Some providers put whitespace before the closing emphasis delimiter.
@@ -158,8 +163,10 @@ struct ChatMarkdown: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(blocks.indices, id: \.self) { index in
                 block(blocks[index])
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .identity))
             }
         }.lineSpacing(4).textSelection(.enabled)
+            .animation(streaming && !reduced ? .easeOut(duration: 0.16) : nil, value: blocks.count)
     }
 
     @ViewBuilder private func block(_ value: Block) -> some View {

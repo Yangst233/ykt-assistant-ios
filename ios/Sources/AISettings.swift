@@ -228,19 +228,7 @@ private struct AIReadingSettings: View {
     var body: some View {
         MaterialForm {
             AppSection("DeepSeek 默认思考 · \(prefs.effort.rawValue)") {
-                HStack(spacing: 0) {
-                    ForEach(ChatEffort.allCases, id: \.self) { choice in
-                        Button { prefs.effort = choice } label: {
-                            VStack {
-                                Image(systemName: prefs.effort == choice ? "largecircle.fill.circle" : "circle.fill")
-                                    .font(prefs.effort == choice ? .title2 : .caption2)
-                                    .foregroundStyle(prefs.effort == choice ? Color.accentColor : Color.secondary)
-                                    .frame(height: 32)
-                                Text(choice.rawValue).font(.caption)
-                            }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(prefs.effort == choice ? .isSelected : [])
-                    }
-                }
+                EffortSlider(selection: $prefs.effort)
                 Text("可在输入框临时更改。若服务不支持指定档位，请选择默认。").font(.footnote).foregroundStyle(.secondary)
             }
             AppSection("阅读偏好") {

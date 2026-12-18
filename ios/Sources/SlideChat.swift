@@ -95,6 +95,31 @@ final class SlideChatModel: ObservableObject {
     private var temporaryJPEG: Data?
     private var temporaryFiles: [ChatFile] = []
     private var task: Task<Void, Never>?
+    private var revealTask: Task<Void, Never>?
+
+    // Only pace presentation. The complete provider reply is saved without delay.
+    private func present(_ chunk: AICompletion) {
+        revealTask?.cancel()
+        let previous = partial?.text ?? ""
+        guard !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
+              chunk.text.hasPrefix(previous), chunk.text != previous else {
+            partial = chunk
+            return
+        }
+        let suffix = chunk.text.dropFirst(previous.count)
+        let stride = max(1, (suffix.count + 3) / 4)
+        revealTask = Task { [weak self] in
+            var remaining = suffix
+            var shown = previous
+            while !remaining.isEmpty && !Task.isCancelled {
+                let next = remaining.prefix(stride)
+                shown.append(contentsOf: next)
+                remaining = remaining[next.endIndex...]
+                self?.partial = AICompletion(text: shown, reasoning: chunk.reasoning, input: chunk.input, output: chunk.output)
+                if !remaining.isEmpty { try? await Task.sleep(for: .milliseconds(26)) }
+            }
+        }
+    }
 
     init(account: String, thread: SlideThread, image: UIImage?) {
         historyEnabled = !thread.turns.isEmpty || AIPreferences.current.history
@@ -177,7 +202,7 @@ final class SlideChatModel: ObservableObject {
             busy = true
             let started = Date()
             task = Task {
-                defer { busy = false; task = nil }
+                defer { revealTask?.cancel(); revealTask = nil; busy = false; task = nil }
                 do {
                     let body = try next.payload(model: config.model, jpeg: jpeg, extras: extras, preferences: prefs)
                     let answer: AICompletion
@@ -187,7 +212,7 @@ final class SlideChatModel: ObservableObject {
                             if !chunk.text.isEmpty && self.thinkingSeconds == nil {
                                 self.thinkingSeconds = max(0, Int(Date().timeIntervalSince(started).rounded()))
                             }
-                            self.partial = chunk
+                            self.present(chunk)
                         }
                     } else {
                         answer = try await QuizAI.completion(body: body, endpoint: endpoint, configuration: config)
@@ -218,7 +243,7 @@ final class SlideChatModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    func cancel() { task?.cancel() }
+    func cancel() { revealTask?.cancel(); task?.cancel() }
 }
 
 struct SlideChatView: View {
@@ -226,6 +251,8 @@ struct SlideChatView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editing: Bool
     @State private var showPage = false
+    @State private var choosing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followingOutput = true
 
     init(account: String, thread: SlideThread, original: UIImage? = nil) {
@@ -236,7 +263,7 @@ struct SlideChatView: View {
         Group {
             if chat.thread.turns.isEmpty {
                 ZStack(alignment: .bottom) {
-                    Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { dismiss() }
+                    Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { if choosing { choosing = false } else { dismiss() } }
                     VStack(spacing: 8) {
                         HStack {
                             if let image = chat.image {
@@ -247,8 +274,7 @@ struct SlideChatView: View {
                             Button("取消") { dismiss() }
                         }.padding(.horizontal, 16).padding(.top, 10)
                         composer
-                    }.background(.thinMaterial, in: RoundedRectangle(cornerRadius: 28))
-                    .padding(.horizontal, 8).padding(.bottom, 6)
+                    }.background { ChatFrost() }.padding(.bottom, 6)
                 }
                 .task {
                     try? await Task.sleep(for: .milliseconds(250))
@@ -339,12 +365,19 @@ struct SlideChatView: View {
             }
             .onChange(of: chat.partial?.text) { _, value in
                 guard followingOutput, let value, !value.isEmpty else { return }
-                proxy.scrollTo("chatEnd", anchor: .bottom)
+                withAnimation(reduceMotion ? nil : .linear(duration: 0.09)) { proxy.scrollTo("chatEnd", anchor: .bottom) }
             }
             .onChange(of: chat.thread.turns.count, initial: true) { _, _ in
                 if let last = chat.thread.turns.last { proxy.scrollTo(last.id, anchor: .top) }
             }
-            .safeAreaInset(edge: .bottom) { composer.background { Rectangle().fill(.regularMaterial).mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom)).ignoresSafeArea(edges: .bottom) } }
+            .overlay {
+                if choosing {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { choosing = false }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                composer.background { ChatFrost() }
+            }
         }
     }
 
@@ -371,7 +404,7 @@ struct SlideChatView: View {
                         }.font(.footnote)
                     }.scrollIndicators(.hidden)
                 }
-                ChatTools(chat: chat)
+                ChatTools(chat: chat, choosing: $choosing)
                 HStack(spacing: 4) {
                     AttachmentButton(chat: chat)
                     TextField(chat.thread.turns.isEmpty ? "问问 AI 这页讲了什么…" : "继续提问…", text: $chat.draft, axis: .vertical)
@@ -384,6 +417,18 @@ struct SlideChatView: View {
                 .modifier(ChatInputSurface())
             }
         }.frame(maxWidth: .infinity).padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(minHeight: choosing ? 146 : nil, alignment: .bottom)
+        .opacity(choosing ? 0 : 1)
+        .allowsHitTesting(!choosing)
+        .accessibilityHidden(choosing)
+        .overlay(alignment: .bottom) {
+            if choosing {
+                EffortPanel(selection: $chat.effort, visible: $choosing)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: choosing)
+        .onChange(of: chat.busy) { if chat.busy { choosing = false } }
     }
 }
 

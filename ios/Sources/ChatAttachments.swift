@@ -54,13 +54,13 @@ struct ChatFile: Codable, Identifiable {
 
 struct ChatTools: View {
     @ObservedObject var chat: SlideChatModel
-    @State private var choosing = false
+    @Binding var choosing: Bool
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if chat.deepSeek {
                     Button { choosing.toggle() } label: {
-                        Label(chat.effort.rawValue, systemImage: "brain").font(.subheadline)
+                        Label(chat.effort.rawValue, systemImage: "atom").font(.subheadline)
                     }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                 }
                 Button {
@@ -82,30 +82,7 @@ struct ChatTools: View {
                 if chat.importing { ProgressView() }
             }.font(.footnote).disabled(chat.importing)
         }
-        .sheet(isPresented: $choosing) {
-            VStack(spacing: 18) {
-                Text("DeepSeek · \(chat.effort.rawValue)").font(.title3.bold())
-                HStack(spacing: 0) {
-                    ForEach(ChatEffort.allCases, id: \.self) { level in
-                        Button {
-                            withAnimation { chat.effort = level }
-                        } label: {
-                            VStack {
-                                ZStack {
-                                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 11, height: 11)
-                                    if chat.effort == level {
-                                        Circle().fill(Color(uiColor: .systemBackground))
-                                            .overlay(Circle().strokeBorder(Color.blue, lineWidth: 3)).frame(width: 40, height: 40)
-                                    }
-                                }.frame(height: 44)
-                                Text(level.rawValue).font(.caption)
-                            }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(chat.effort == level ? .isSelected : [])
-                    }
-                }.padding(10).modifier(ChatInputSurface())
-                Button("完成") { choosing = false }
-            }.padding().presentationDetents([.height(250), .medium])
-        }
+
     }
 }
 

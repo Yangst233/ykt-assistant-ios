@@ -2,6 +2,17 @@ import XCTest
 @testable import RainAssistant
 
 final class SlideChatTests: XCTestCase {
+    func testEffortSliderSnapsAndClamps() {
+        for level in ChatEffort.allCases {
+            XCTAssertEqual(ChatEffort.step(at: level.fraction), level)
+        }
+        XCTAssertEqual(ChatEffort.step(at: -1), .automatic)
+        XCTAssertEqual(ChatEffort.step(at: 0.124), .automatic)
+        XCTAssertEqual(ChatEffort.step(at: 0.125), .instant)
+        XCTAssertEqual(ChatEffort.step(at: 0.51), .low)
+        XCTAssertEqual(ChatEffort.step(at: 1.2), .max)
+    }
+
     func testAttachmentsAndThinking() throws {
         var chat = SlideThread(title: "课件", page: 1)
         chat.turns.append(.init(question: "总结", includePage: false, effort: .max))
