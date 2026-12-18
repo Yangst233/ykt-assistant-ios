@@ -30,6 +30,17 @@ struct ChatTurnView: View {
     }
 }
 
+enum TokenDisplay {
+    static func compact(_ count: Int) -> String {
+        guard count >= 1000 else { return String(count) }
+        let millions = count >= 999_995
+        let value = Double(count) / (millions ? 1_000_000 : 1000)
+        let format = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "en_US_POSIX"))
+            .grouping(.never).precision(.fractionLength(0...2))
+        return value.formatted(format) + (millions ? "M" : "K")
+    }
+}
+
 private struct MessageActions: View {
     let text: String
     let date: Date?
@@ -37,18 +48,27 @@ private struct MessageActions: View {
     let input: Bool
     @State private var copied = false
 
-    private var usage: String {
-        if let count { return "\(input ? "整轮输入" : "输出") \(count) tokens" }
-        let estimate = max(1, (text.utf8.count + 2) / 3)
-        return "文字约 \(estimate) tokens"
-    }
+    @State private var showCount = false
+    private var tokens: Int { count ?? max(1, (text.utf8.count + 2) / 3) }
+    private var label: String { count == nil ? "文字约" : input ? "整轮输入" : "输出" }
 
     var body: some View {
         HStack(spacing: 8) {
             if let date {
                 Text(date, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN")))
             }
-            Text(usage)
+            Button { showCount = true } label: {
+                Text("\(label) \(TokenDisplay.compact(tokens)) tokens")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label) \(tokens) tokens")
+            .alert("\(label) \(tokens) tokens", isPresented: $showCount) {
+                Button("好") {}
+            } message: {
+                Text(count == nil ? "服务未提供用量，按本条文字估算，不含图片和上下文。" :
+                    input ? "服务返回的本轮输入总量，包含图片、提示词和上下文。" : "服务返回的本轮输出总量，可能包含思考消耗。")
+            }
             Button {
                 UIPasteboard.general.string = text
                 copied = true

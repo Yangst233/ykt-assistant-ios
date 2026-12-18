@@ -2,6 +2,16 @@ import XCTest
 @testable import RainAssistant
 
 final class SlideChatTests: XCTestCase {
+    func testCompactTokenUnits() {
+        XCTAssertEqual(TokenDisplay.compact(0), "0")
+        XCTAssertEqual(TokenDisplay.compact(999), "999")
+        XCTAssertEqual(TokenDisplay.compact(1000), "1K")
+        XCTAssertEqual(TokenDisplay.compact(1200), "1.2K")
+        XCTAssertEqual(TokenDisplay.compact(999_999), "1M")
+        XCTAssertEqual(TokenDisplay.compact(1_000_000), "1M")
+        XCTAssertEqual(TokenDisplay.compact(2_350_000), "2.35M")
+    }
+
     func testMetadataAndReasoning() throws {
         let raw = #"{"choices":[{"message":{"content":"**要点**","reasoning_content":"说明"}}],"usage":{"prompt_tokens":302,"completion_tokens":41}}"#
         let result = try QuizAI.decodeCompletion(Data(raw.utf8))
