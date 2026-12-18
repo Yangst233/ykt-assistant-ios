@@ -157,6 +157,7 @@ struct ClassroomDanmuView: View {
     var body: some View {
         ScrollViewReader { proxy in
             GeometryReader { viewport in
+                let bottomEdge = viewport.frame(in: .global).maxY
                 MaterialList {
                     if !enabled {
                         ContentUnavailableView("课堂弹幕已关闭", systemImage: "text.bubble")
@@ -175,7 +176,7 @@ struct ClassroomDanmuView: View {
                             }
                             Color.clear.frame(height: 1).id("end")
                                 .onGeometryChange(for: Bool.self) { box in
-                                    box.frame(in: .global).minY < viewport.frame(in: .global).maxY + 30
+                                    box.frame(in: .global).minY < bottomEdge + 30
                                 } action: { visible in
                                     atBottom = visible
                                     if visible { unread = 0 }

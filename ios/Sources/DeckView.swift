@@ -50,7 +50,7 @@ struct DeckView: View {
                         landscapeViewport
                     } else {
                         VStack {
-                            slideViewport(toggleControls: toggleReaderControls)
+                            slideViewport(landscape: false)
                             if controlsVisible { portraitControls }
                             readerStatus
                         }
@@ -77,6 +77,7 @@ struct DeckView: View {
                 if deck.openExercises { showsExercises = true }
                 index = deck.index(for: teacherPage ?? deck.live?.initialPage) ?? 0
             }
+            .onChange(of: voiceOver) { _, enabled in if enabled { controlsVisible = true } }
             .onChange(of: teacherPage) { _, page in
                 if followTeacher?.wrappedValue == true, let target = deck.index(for: page) { index = target }
             }
@@ -256,7 +257,7 @@ struct DeckView: View {
             Divider()
             Button("保存当前图片", systemImage: "photo") { save() }.disabled(image == nil || exports.running)
             Menu("导出课件", systemImage: "square.and.arrow.up") {
-            Button("导出 PPTX", systemImage: "document") { preparePPTX() }.disabled(exports.running)
+                Button("导出 PPTX", systemImage: "document") { preparePPTX() }.disabled(exports.running)
             Button("导出 ZIP", systemImage: "archivebox") { exports.start(deck, api: api, pptx: false, name: nil) }.disabled(exports.running)
             Button("导出 PDF", systemImage: "doc.richtext") {
                 exports.start(deck, api: api, pptx: false, name: nil, pdf: true)
@@ -311,7 +312,7 @@ struct DeckView: View {
         return CGSize(width: min(x, max(-x, offset.width)), height: min(y, max(-y, offset.height)))
     }
 
-    private func slideViewport(toggleControls: (() -> Void)? = nil) -> some View {
+    private func slideViewport(landscape: Bool) -> some View {
         GeometryReader { geometry in
             let size = geometry.size
             let scale = min(5, max(0.5, zoom * pinchScale))
@@ -327,9 +328,7 @@ struct DeckView: View {
                         .scaleEffect(scale)
                         .offset(offset)
                         .accessibilityActions {
-                            if let toggleControls {
-                                Button("显示或隐藏播放器控件", action: toggleControls)
-                            }
+                            Button("显示或隐藏播放器控件", action: toggleReaderControls)
                         }
                 } else {
                     ProgressView()
@@ -339,7 +338,7 @@ struct DeckView: View {
             .clipped()
             .overlay {
                 if danmuEnabled, showsScrollingDanmu, let classroomModel {
-                    ScrollingDanmuView(danmu: classroomModel.danmu, topInset: toggleControls == nil ? 8 : 56)
+                    ScrollingDanmuView(danmu: classroomModel.danmu, topInset: landscape && controlsVisible ? 56 : 8)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -350,7 +349,7 @@ struct DeckView: View {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     if zoom == 1 { zoom = 2 } else { resetZoom() }
                 }
-            }.exclusively(before: TapGesture().onEnded { toggleControls?() }))
+            }.exclusively(before: TapGesture().onEnded { toggleReaderControls() }))
             .simultaneousGesture(MagnifyGesture()
                 .updating($pinchScale) { value, state, _ in state = value.magnification }
                 .onEnded { value in
@@ -395,9 +394,7 @@ struct DeckView: View {
 
     private var landscapeViewport: some View {
         ZStack {
-            slideViewport {
-                withAnimation(.easeInOut(duration: 0.2)) { controlsVisible.toggle() }
-            }
+            slideViewport(landscape: true)
             .ignoresSafeArea()
 
             if controlsVisible {
@@ -442,7 +439,7 @@ struct DeckView: View {
         Button {
             withAnimation(.easeInOut(duration: 0.2)) { resetZoom() }
         } label: {
-            Label("还原 · \(zoom.formatted(.percent.precision(.fractionLength(0))))", systemImage: "arrow.counterclockwise")
+            Label("还原 · \(Double(zoom).formatted(.percent.precision(.fractionLength(0))))", systemImage: "arrow.counterclockwise")
                 .frame(minHeight: 44)
         }
         .modifier(ReaderControlButton())

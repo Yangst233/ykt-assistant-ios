@@ -53,6 +53,7 @@ struct LocalInk: ViewModifier {
         if appearance.inkMode == .smart, appearance.wallpaper != nil {
             content
                 .foregroundStyle(white ? Color.white : Color.black)
+                .environment(\.colorScheme, white ? .dark : .light)
                 .shadow(color: mixed ? (white ? Color.black : Color.white).opacity(0.7) : .clear, radius: 1.5)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: white)
                 .onGeometryChange(for: CGRect.self) { proxy in

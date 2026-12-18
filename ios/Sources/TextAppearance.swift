@@ -100,6 +100,12 @@ private struct AppTextStyle: ViewModifier {
         let styled = content.foregroundStyleIfSet(palette.color(for: role), fallback: fallback)
         if appearance.inkMode == .smart && (role == .largeTitle || role == .smallTitle) {
             content.modifier(LocalInk(header: true))
+        } else if appearance.inkMode == .smart && role != .action {
+            if role == .detail || role == .secondary {
+                content.foregroundStyle(.secondary)
+            } else {
+                content
+            }
         } else if let shadow, shadow.enabled {
             styled
                 .shadow(color: shadow.renderedColor, radius: role == .largeTitle ? 3 : 2, x: 0, y: 1)

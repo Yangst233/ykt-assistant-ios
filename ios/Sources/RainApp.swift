@@ -227,21 +227,21 @@ struct Home: View {
                     let row = model.live[index]
                     let lessonID = row.field("lessonId")
                     Section {
-                    Button {
-                        model.enter(lessonID)
-                    } label: {
-                        NavigationRowLabel(showsArrowInNativeList: true) {
-                            LiveCourseCard(model: model, lessonID: lessonID, title: courseName(row).nonempty ?? "课堂 " + lessonID,
-                                           room: model.courses.first { $0.field("course_id") == row.field("courseId") }?.field("classroom_name") ?? "")
+                        Button {
+                            model.enter(lessonID)
+                        } label: {
+                            NavigationRowLabel(showsArrowInNativeList: true) {
+                                LiveCourseCard(model: model, lessonID: lessonID, title: courseName(row).nonempty ?? "课堂 " + lessonID,
+                                               room: model.courses.first { $0.field("course_id") == row.field("courseId") }?.field("classroom_name") ?? "")
+                            }
                         }
-                    }
-                    .glassNavigationInteraction()
-                    .contextMenu {
-                        Button("复制课堂 ID") {
-                            UIPasteboard.general.string = lessonID
-                            copied = true
+                        .glassNavigationInteraction()
+                        .contextMenu {
+                            Button("复制课堂 ID") {
+                                UIPasteboard.general.string = lessonID
+                                copied = true
+                            }
                         }
-                    }
                     }
                 }
             }
