@@ -163,7 +163,7 @@ struct AISettingsView: View {
             }
         }
     }
-    private var preferences: some View {
+    @ViewBuilder private var preferences: some View {
         AppSection("生成偏好") {
             SettingsPickerRow("回答风格", value: prefs.style, selection: $prefs.style) {
                 ForEach(["标准","简洁","详细","教师模式","考试复习","自定义"], id: \.self) { Text($0) }
