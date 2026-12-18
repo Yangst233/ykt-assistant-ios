@@ -254,7 +254,8 @@ struct BatchAnalysisView: View {
     @State private var selection: Set<String> = []
     @State private var failures: [String: String] = [:]
     @State private var results: [String: StoredAIAnswer] = [:]
-    @State private var active: String?
+    @State private var active: Set<String> = []
+    @State private var estimate = 0
     @State private var settings = false
     @State private var completed = 0
     @State private var total = 0
@@ -317,7 +318,7 @@ struct BatchAnalysisView: View {
                         VStack(alignment: .leading) {
                             Text(item.title).font(.subheadline.weight(.semibold))
                             Text(item.question.previewText).lineLimit(2)
-                            if active == item.id { ProgressView("分析中") }
+                            if active.contains(item.id) { ProgressView("分析中") }
                             else if let entry = results[item.id] {
                                 Text(entry.answered ? "建议 · " + entry.answer : "待核对")
                                     .font(.subheadline).foregroundStyle(Color.accentColor).lineLimit(2)
@@ -337,7 +338,7 @@ struct BatchAnalysisView: View {
             }
         }
         .sheet(isPresented: $settings) { NavigationStack { AISettingsView() } }
-        .onDisappear { runID = nil; active = nil }
+        .onDisappear { runID = nil; active.removeAll() }
         .wallpaperSurface()
         .appNavigationTitle("批量 AI 分析")
         .alert("发送选中的题目？", isPresented: $confirm) {
@@ -348,9 +349,9 @@ struct BatchAnalysisView: View {
                 runID = UUID()
             }
         } message: {
-            Text("将向 \((try? configuration?.endpoint())?.host ?? "所配置的服务") 发送 \(work.count) 道题的题干和选项。\(includeImages ? "有题图的题目会附带课件截图。" : "")")
+            Text("将向 \((try? configuration?.endpoint())?.host ?? "所配置的服务") 发送 \(work.count) 道题的题干和选项。文字输入粗估 \(TokenDisplay.compact(estimate)) tokens，不含图片及输出。\(includeImages ? "有题图的题目会附带课件截图。" : "")")
         }
-        .onChange(of: runID) { _, value in if value == nil { active = nil } }
+        .onChange(of: runID) { _, value in if value == nil { active.removeAll() } }
         .task(id: runID) {
             guard let id = runID, let configuration else { return }
             await analyze(id, configuration: configuration)
@@ -360,10 +361,15 @@ struct BatchAnalysisView: View {
 
     private func prepare(_ items: [ArchivedQuestion]) {
         do {
-            let config = try AIConfiguration.load()
+            let config = try AIConfiguration.load(.batch)
             _ = try config.endpoint()
             configuration = config
-            work = items
+            let known = AIPreferences.current.skip ? StoredAIAnswer.read(account: account) : []
+            work = items.filter { item in
+                !known.contains { $0.answered && $0.id == item.id && $0.question == item.question.previewText && $0.options == item.question.optionLines }
+            }
+            guard !work.isEmpty else { error = "已跳过有答案的题目，可在批量设置中关闭跳过。"; return }
+            estimate = work.reduce(0) { $0 + 260 + $1.question.previewText.count + $1.question.optionLines.joined().count }
             error = nil
             confirm = true
         } catch { self.error = error.localizedDescription }
@@ -373,24 +379,44 @@ struct BatchAnalysisView: View {
         total = work.count
         completed = 0
         let images = includeImages
-        for item in work {
-            guard runID == id, !Task.isCancelled else { return }
-            active = item.id
-            let q = item.question
-            do {
-                let image = images && !q.imageURLs.isEmpty ? try await api.slideImage(q.imageURLs) : nil
-                let result = try await QuizAI.analyze(q, configuration: configuration, image: image)
-                try Task.checkCancellation()
-                guard runID == id else { return }
-                let entry = StoredAIAnswer.record(item, result, configuration.model)
-                try entry.save(account: account)
-                results[item.id] = entry
-                failures[item.id] = nil
-            } catch {
-                guard runID == id, !Task.isCancelled else { return }
-                failures[item.id] = error.localizedDescription
+        let prefs = AIPreferences.current
+        await withTaskGroup(of: Void.self) { group in
+            for (index, item) in work.enumerated() {
+                if index >= prefs.parallel { _ = await group.next() }
+                if index > 0 && prefs.interval > 0 { try? await Task.sleep(for: .seconds(prefs.interval)) }
+                guard runID == id, !Task.isCancelled else { group.cancelAll(); break }
+                group.addTask { @MainActor in
+                    guard runID == id, !Task.isCancelled else { return }
+                    active.insert(item.id)
+                    defer {
+                        if runID == id { active.remove(item.id); completed += 1 }
+                    }
+                    let q = item.question
+                    for attempt in 0...prefs.retries {
+                        do {
+                            try Task.checkCancellation()
+                            if prefs.wifi, !(await AIWiFi.available()) { throw RainError.invalid("批量分析需要 Wi-Fi") }
+                            let image = images && !q.imageURLs.isEmpty ? try await api.slideImage(q.imageURLs) : nil
+                            let result = try await QuizAI.analyze(q, configuration: configuration, image: image, account: account, batch: true)
+                            try Task.checkCancellation()
+                            guard runID == id else { return }
+                            let entry = StoredAIAnswer.record(item, result, configuration.model)
+                            if prefs.saveAnswer { try entry.save(account: account) }
+                            results[item.id] = entry
+                            failures[item.id] = nil
+                            return
+                        } catch {
+                            guard runID == id, !Task.isCancelled else { return }
+                            if let network = error as? URLError, [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet].contains(network.code), attempt < prefs.retries {
+                                try? await Task.sleep(for: .seconds(attempt + 1))
+                                continue
+                            }
+                            failures[item.id] = error.localizedDescription
+                            return
+                        }
+                    }
+                }
             }
-            completed += 1
         }
         if runID == id { runID = nil }
     }

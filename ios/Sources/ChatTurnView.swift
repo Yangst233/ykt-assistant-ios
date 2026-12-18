@@ -9,6 +9,9 @@ struct ChatTurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .trailing, spacing: 2) {
+                if let names = turn.attachmentNames, !names.isEmpty {
+                    Text(names.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                }
                 Text(turn.question).textSelection(.enabled).padding(14)
                     .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 20))
                     .padding(.leading, 36)
@@ -20,8 +23,8 @@ struct ChatTurnView: View {
                 ThinkingIndicator(active: thinking, trace: trace, seconds: turn.thinkingSeconds ?? elapsed)
             }
             if let reply = turn.reply ?? partial?.text, !reply.isEmpty {
-                Label("AI 回答", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(.indigo)
-                ChatMarkdown(reply)
+                if AIPreferences.current.markdown { ChatMarkdown(reply) }
+                else { Text(reply).textSelection(.enabled) }
                 if !active {
                     if turn.reply == nil { Text("回答未完成").font(.caption).foregroundStyle(.secondary) }
                     MessageActions(text: reply, date: turn.receivedAt, count: turn.outputTokens, input: false)
@@ -109,8 +112,14 @@ struct ChatMarkdown: View {
         var output: [Block] = []
         var index = 0
         func cells(_ line: String) -> [String] {
-            line.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "|"))
-                .components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            var value = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.hasPrefix("|") { value.removeFirst() }
+            if value.hasSuffix("|") && !value.hasSuffix("\\|") { value.removeLast() }
+            return value.replacingOccurrences(of: "\\|", with: "\u{0}").components(separatedBy: "|").map {
+                $0.replacingOccurrences(of: "\u{0}", with: "|")
+                    .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         }
         while index < lines.count {
             let line = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,19 +181,28 @@ struct ChatMarkdown: View {
                 Text(verbatim: code).font(.system(.footnote, design: .monospaced)).fixedSize().padding(12)
             }.background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         case .table(let rows):
-            ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(rows.indices, id: \.self) { row in
-                        GridRow {
-                            ForEach(rows[row].indices, id: \.self) { column in
-                                Text(Self.inline(rows[row][column])).fontWeight(row == 0 ? .semibold : .regular)
-                                    .frame(maxWidth: 220, alignment: .leading)
-                            }
-                        }
-                        if row == 0 { Divider().gridCellUnsizedAxes(.horizontal) }
-                    }
-                }.padding(12)
+            let columns = rows.map(\.count).max() ?? 0
+            Group {
+                if columns <= 2 { table(rows, columns) }
+                else { ScrollView(.horizontal) { table(rows, columns).frame(width: CGFloat(columns) * 174) } }
             }.background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         }
+    }
+
+    private func table(_ rows: [[String]], _ columns: Int) -> some View {
+        VStack(spacing: 0) {
+            ForEach(rows.indices, id: \.self) { row in
+                if row > 0 { Divider() }
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<columns, id: \.self) { col in
+                        Text(Self.inline(col < rows[row].count ? rows[row][col] : ""))
+                            .fontWeight(row == 0 ? .semibold : .regular)
+                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(width: columns == 2 && col == 0 ? 104 : nil, alignment: .leading)
+                    }
+                }.padding(.vertical, 10)
+            }
+        }.font(.subheadline).padding(.horizontal, 12)
     }
 }

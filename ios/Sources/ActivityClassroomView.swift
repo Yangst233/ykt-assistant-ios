@@ -9,6 +9,9 @@ struct ActivityClassroomRoute: Hashable {
 struct ActivityClassroomView: View {
     @ObservedObject var model: AppModel
     let route: ActivityClassroomRoute
+    @State private var tool: LessonTool?
+    @State private var selectedDeck: String?
+    @State private var previews: [String: SlideQuestion] = [:]
     @State private var info: JSON?
     @State private var report: JSON?
     @State private var infoError: String?
@@ -17,6 +20,7 @@ struct ActivityClassroomView: View {
 
     var body: some View {
         MaterialList {
+            LessonShelf(model: model, lessonID: route.id, report: report, selected: $selectedDeck, previews: $previews)
             AppSection("课堂信息") {
                 ClassroomMetadata(info: info, report: report, attendance: attendance)
                 if let infoError { Text(infoError).font(.footnote).appTextStyle(.detail, fallback: .secondary) }
@@ -25,21 +29,10 @@ struct ActivityClassroomView: View {
                     Button("重试") { retry += 1 }
                 }
             }
-            ClassroomPPTList(report: report) { id, title in
-                model.openClassroomPPT(id: id, title: title, lessonID: route.id)
-            }
-            if let api = model.api, let account = model.selected, let report {
-                let presentations = report["presentation"] as? [JSON] ?? []
-                if !presentations.isEmpty {
-                    AppSection("习题") {
-                        NavigationLink {
-                            HistoricalQuestionsView(api: api, account: account, lessonID: route.id, presentations: presentations,
-                                courseName: model.lessonCourseNames[route.id] ?? info?.field("courseName").nonempty ?? route.title)
-                        } label: { NavigationRowLabel { Label("历史习题", systemImage: "questionmark.bubble") } }
-                        .glassNavigationInteraction()
-                    }
-                }
-            }
+            LessonTools(destination: $tool, model: model, lessonID: route.id, report: report, selected: selectedDeck, previews: previews)
+        }
+        .navigationDestination(item: $tool) { destination in
+            destination.screen(model: model, lesson: route.id, course: info?.field("courseName").nonempty ?? title, report: report)
         }
         .wallpaperSurface()
         .appNavigationTitle(title)
@@ -97,25 +90,33 @@ struct ClassroomMetadata: View {
 
     var body: some View {
         let teacher = info?.field("teacherName") ?? ""
-        LabeledContent("授课教师", value: teacher.isEmpty ? "暂无信息" : teacher)
-        LabeledContent("签到状态") {
-            HStack(spacing: 12) {
-                Text(attendance).appTextStyle(.secondary)
+        HStack(spacing: 12) {
+            TeacherPortrait(name: teacher, course: info?.field("courseId") ?? "", room: info?.field("classroomId") ?? "")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(teacher.nonempty ?? "暂无信息").font(.headline).appTextStyle(.contentTitle)
+                Text("授课教师").font(.footnote).appTextStyle(.secondary, fallback: .secondary)
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 4) {
+                AttendanceBadge(value: attendance)
                 if let refresh {
-                    Button("刷新", action: refresh).buttonStyle(.borderless).disabled(refreshDisabled)
+                    Button("刷新", action: refresh).font(.footnote).buttonStyle(.borderless).disabled(refreshDisabled)
                 }
             }
         }
-        LabeledContent("上课时间") {
-            if let start = Self.date(info?.field("start")) {
-                Text(start, format: .dateTime).appTextStyle(.detail)
-            } else {
-                Text("暂无信息")
+        HStack(spacing: 12) {
+            Image(systemName: "calendar").font(.title2).foregroundStyle(.blue).frame(width: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                if let start = Self.date(info?.field("start")) {
+                    Text(start, format: .dateTime.year().month(.twoDigits).day(.twoDigits).locale(Locale(identifier: "zh_CN")))
+                        .appTextStyle(.contentTitle)
+                    Text(start, format: .dateTime.hour().minute().locale(Locale(identifier: "zh_CN")))
+                        .font(.subheadline).appTextStyle(.secondary, fallback: .secondary)
+                } else { Text("上课时间暂无信息") }
+                if let detail = report?["detail"] as? JSON, Self.isSigned(detail), let method = detail.field("checkInName").nonempty {
+                    Label(method + "签到", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                }
             }
-        }
-        if let detail = report?["detail"] as? JSON, Self.isSigned(detail) {
-            let method = detail.field("checkInName")
-            if !method.isEmpty { LabeledContent("签到方式", value: method) }
         }
     }
 

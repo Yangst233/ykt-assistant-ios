@@ -20,7 +20,7 @@ struct ThinkingIndicator: View {
     let seconds: Int?
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorScheme) private var scheme
-    @State private var expanded = false
+    @State private var expanded = AIPreferences.current.expand
     @State private var start = Date()
     @State private var finish: Date?
     @State private var sweep = false
@@ -31,7 +31,7 @@ struct ThinkingIndicator: View {
     private var muted: Color { dark ? ink.opacity(0.42) : Color(red: 142/255, green: 138/255, blue: 151/255) }
     private var accent: Color { dark ? Color(red: 183/255, green: 164/255, blue: 1) : Color(red: 106/255, green: 87/255, blue: 242/255) }
     private var label: String { active ? "思考中…" : seconds.map { "已思考 \($0) 秒" } ?? "思考过程" }
-    private var lines: [String] { trace.split(separator: "\n").map(String.init) }
+
 
     private var star: some View {
         TimelineView(.animation(minimumInterval: 1/60, paused: reduced || (!active && finish == nil))) { clock in
@@ -106,14 +106,15 @@ struct ThinkingIndicator: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
                     if trace.isEmpty { Text("等待模型返回思考内容…") }
-                    let rows = lines
-                    ForEach(rows.indices, id: \.self) { i in
-                        Text(rows[i]).textSelection(.enabled)
-                            .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 5)))
+                    else {
+                        let markdown = ChatMarkdown(trace)
+                        markdown
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .animation(reduced ? nil : .timingCurve(0.3, 1.4, 0.5, 1, duration: 0.55).delay(0.08),
+                                       value: markdown.blocks.count)
                     }
                 }
                 .font(.footnote).lineSpacing(3).foregroundStyle(active ? secondary : muted)
-                .animation(reduced ? nil : .timingCurve(0.3, 1.4, 0.5, 1, duration: 0.55).delay(0.08), value: lines.count)
                 .padding(.leading, 17).overlay(alignment: .leading) {
                     Rectangle().fill(ink.opacity(dark ? 0.16 : 0.17)).frame(width: 1.5)
                 }.padding(.leading, 8).padding(.vertical, 4)

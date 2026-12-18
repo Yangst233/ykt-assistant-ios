@@ -42,7 +42,7 @@ enum OfflineStorage {
         func deck(in directory: URL) -> Deck {
             let location = directory.appendingPathComponent(id.uuidString)
             return Deck(title: title, slides: Array(repeating: [], count: count),
-                        localPages: (0..<count).map { location.appendingPathComponent("\($0).image") })
+                        localPages: (0..<count).map { location.appendingPathComponent("\($0).image") }, savedSource: sourceKey ?? id.uuidString)
         }
     }
 

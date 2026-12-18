@@ -15,6 +15,9 @@ struct RainApp: App {
     var body: some Scene {
         WindowGroup {
             Home(model: model)
+                .onReceive(NotificationCenter.default.publisher(for: .aiBudgetReached)) { note in
+                    if (note.object as? String) == model.selected { model.error = "本月 AI 估算费用已达到预算。请查看 Token 用量。" }
+                }
                 .environmentObject(model)
                 .environmentObject(appearance)
                 .environmentObject(exports)
@@ -34,6 +37,7 @@ struct Home: View {
     @EnvironmentObject private var exports: CoursewareExport
     private enum HomeTab: Hashable { case live, all, activities, account }
 
+    @Namespace private var deckZoom
     @State private var tab: HomeTab = .live
     @State private var classroomPath: [ClassroomRoute] = []
     @State private var activityPath: [ActivityClassroomRoute] = []
@@ -140,10 +144,13 @@ struct Home: View {
                 showingJoin = false
             }
         }
+        .environment(\.lessonZoom, deckZoom)
         .sheet(item: $model.deck) { deck in
             if let api = model.api {
-                if deck.live == nil { DeckView(deck: deck, api: api) }
-                else { LiveDeckReader(model: model, api: api, initialDeck: deck) }
+                Group {
+                    if deck.live == nil { DeckView(deck: deck, api: api) }
+                    else { LiveDeckReader(model: model, api: api, initialDeck: deck) }
+                }.lessonTransition(deck.transitionID, namespace: deckZoom)
             }
         }
         .alert("雨课堂", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
@@ -181,9 +188,11 @@ struct Home: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 34, height: 34)
+                .frame(width: 38, height: 38)
                 .clipShape(Circle())
                 .frame(width: 44, height: 44)
+                .background(.thinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(.primary.opacity(0.16), lineWidth: 0.6))
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -335,12 +344,19 @@ struct Home: View {
 
     private func activityLabel(_ row: JSON) -> some View {
         HStack {
-        Image(systemName: row.field("coursewareType") == "14" ? "person.2.fill" : "doc.text")
-            .foregroundStyle(Color.accentColor)
+        let lesson = row.field("coursewareType") == "14"
+        Image(systemName: lesson ? "person.2.fill" : "doc.text")
+            .foregroundStyle(lesson ? Color.indigo : Color.orange)
+            .frame(width: 44, height: 44)
+            .background((lesson ? Color.indigo : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
         VStack(alignment: .leading, spacing: 4) {
             Text(row.field("coursewareTitle").nonempty ?? row.field("courseName"))
                 .font(.body).appTextStyle(.contentTitle, fallback: .primary)
-            Text(row.field("courseName")).font(.subheadline).appTextStyle(.secondary, fallback: .secondary)
+            Text([row.field("courseName"), row.field("teacher")].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.subheadline).appTextStyle(.secondary, fallback: .secondary)
+            if lesson, let account = model.selected {
+                ActivitySummary(account: account, lesson: row.field("coursewareId"))
+            }
             if let ms = Double(row.field("createTime")) {
                 Text(Date(timeIntervalSince1970: ms / 1000), format: .dateTime.hour().minute())
                     .font(.footnote).appTextStyle(.detail, fallback: .secondary)

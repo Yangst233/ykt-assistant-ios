@@ -2,6 +2,25 @@ import XCTest
 @testable import RainAssistant
 
 final class ArchiveTests: XCTestCase {
+    @MainActor func testReadingPosition() {
+        let api = RainAPI(service: .standard)
+        let source = UUID().uuidString
+        var deck = Deck(title: "Slides", slides: [["a"], ["b"], ["c"]], archiveSourceID: source)
+        let key = deck.progressKey(api)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        XCTAssertEqual(deck.savedIndex(api), 0)
+        UserDefaults.standard.set(2, forKey: key)
+        XCTAssertEqual(deck.savedIndex(api), 1)
+        let offline = Deck(title: "Copy", slides: deck.slides, savedSource: deck.offlineSourceKey)
+        XCTAssertEqual(offline.savedIndex(api), 1)
+        UserDefaults.standard.set(99, forKey: key)
+        XCTAssertEqual(deck.savedIndex(api), 2)
+        deck.startAtBeginning = true
+        XCTAssertEqual(deck.savedIndex(api), 0)
+        deck.archiveSourceID = source + "-other"
+        XCTAssertNotEqual(deck.progressKey(api), key)
+    }
+
     func testOldAnswerDecodesWithoutMetadata() throws {
         let data = Data(#"{"id":"1","title":"课件","question":"题目","answer":"A","reason":"","answered":true,"date":0}"#.utf8)
         let record = try JSONDecoder().decode(StoredAIAnswer.self, from: data)

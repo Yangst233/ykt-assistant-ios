@@ -2,6 +2,30 @@ import XCTest
 @testable import RainAssistant
 
 final class SlideChatTests: XCTestCase {
+    func testAttachmentsAndThinking() throws {
+        var chat = SlideThread(title: "课件", page: 1)
+        chat.turns.append(.init(question: "总结", includePage: false, effort: .max))
+        let image = Data([1])
+        let nine = Array(repeating: ChatFile(name: "页", bytes: image), count: 9)
+        let body = try chat.payload(model: "deepseek", jpeg: image, extras: nine)
+        XCTAssertEqual(body.field("reasoning_effort"), "max")
+        XCTAssertEqual((body["thinking"] as? JSON)?.field("type"), "enabled")
+        let messages = try XCTUnwrap(body["messages"] as? [JSON])
+        XCTAssertEqual((messages.last?["content"] as? [JSON])?.count, 10)
+        chat.turns[0].includePage = true
+        XCTAssertThrowsError(try chat.payload(model: "deepseek", jpeg: image, extras: nine))
+        chat.turns[0].effort = .instant
+        let fast = try chat.payload(model: "deepseek", jpeg: image)
+        XCTAssertEqual((fast["thinking"] as? JSON)?.field("type"), "disabled")
+        XCTAssertNil(fast["reasoning_effort"])
+    }
+
+    @MainActor func testTableLineBreaks() {
+        let blocks = ChatMarkdown.parse("| A | B |\n| --- | --- |\n| a\\|b | 一<br/>二 |")
+        guard case .table(let rows)? = blocks.first else { return XCTFail("Missing table") }
+        XCTAssertEqual(rows.last, ["a|b", "一\n二"])
+    }
+
     func testStreamSeparatesThinkingAndText() throws {
         var stream = SlideStream()
         try stream.consume(#"{"choices":[{"delta":{"reasoning_content":"分析"}}]}"#)

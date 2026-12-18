@@ -78,7 +78,7 @@ struct DeckView: View {
             }
             .onChange(of: deck.id, initial: true) { _, _ in
                 if deck.openExercises { showsExercises = true }
-                index = deck.index(for: teacherPage ?? deck.live?.initialPage) ?? 0
+                index = deck.index(for: teacherPage ?? deck.live?.initialPage) ?? deck.savedIndex(api)
             }
             .onChange(of: voiceOver) { _, enabled in if enabled { controlsVisible = true } }
             .onChange(of: teacherPage) { _, page in
@@ -93,6 +93,7 @@ struct DeckView: View {
                 let current = index
                 guard let key = cacheKey(for: current) else { image = nil; return }
                 if let cached = cachedPage(key) {
+                    if deck.live == nil { UserDefaults.standard.set(current + 1, forKey: deck.progressKey(api)) }
                     displayedKey = key
                     image = cached
                     await preloadPages(after: current)
@@ -105,6 +106,7 @@ struct DeckView: View {
                     guard let bitmap = UIImage(data: data) else { throw RainError.invalid("课件图片") }
                     appearance.cachePPTImage(bitmap, key: key)
                     if appearance.cachePPT && appearance.pptPreload == .entire { preloadStore.store(data, key: key) }
+                    if deck.live == nil { UserDefaults.standard.set(current + 1, forKey: deck.progressKey(api)) }
                     displayedKey = key
                     image = bitmap
                     await preloadPages(after: current)

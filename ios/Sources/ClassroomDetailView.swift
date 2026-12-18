@@ -10,6 +10,9 @@ struct ClassroomDetailView: View {
     @ObservedObject var model: AppModel
     let route: ClassroomRoute
     @Environment(\.colorScheme) private var colorScheme
+    @State private var tool: LessonTool?
+    @State private var selectedDeck: String?
+    @State private var previews: [String: SlideQuestion] = [:]
     @State private var info: JSON?
     @State private var report: JSON?
     @State private var attendanceFailed = false
@@ -29,22 +32,8 @@ struct ClassroomDetailView: View {
 
     var body: some View {
         MaterialList {
-            if let lesson = model.lesson, lesson.id == route.id, let api = model.api {
-                if !model.isLessonFinished {
-                    AppSection("正在放映的课件") {
-                        if model.presentation.isEmpty {
-                            Text("等待教师开始放映").foregroundStyle(.secondary)
-                        } else {
-                            LiveSlideView(api: api, lesson: lesson, presentation: model.presentation,
-                                          page: Int(model.livePage), open: model.showLiveDeck)
-                                .id(model.presentation)
-                                .listRowInsets(EdgeInsets())
-                                .listRowBackground(Color.clear)
-                                .standaloneContainerRow()
-                        }
-                    }
-                }
-                ClassroomInteractionRows(quiz: model.quiz, danmu: model.danmu, model: model)
+            if model.lesson?.id == route.id, model.api != nil {
+                LessonShelf(model: model, lessonID: route.id, report: report, selected: $selectedDeck, previews: $previews)
                 Section {
                     if model.connection.hasPrefix("连接中断") {
                         Text(model.connection).font(.footnote).appTextStyle(.detail, fallback: .secondary)
@@ -66,13 +55,25 @@ struct ClassroomDetailView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                ClassroomPPTList(report: report) { id, title in
-                    model.openClassroomPPT(id: id, title: title, lessonID: route.id)
+                LessonTools(destination: $tool, model: model, lessonID: route.id, report: report, selected: selectedDeck, previews: previews)
+                ClassroomInteractionRows(quiz: model.quiz, danmu: model.danmu, model: model)
+                if !model.isLessonFinished {
+                    if let rows = report?["presentation"] as? [JSON] {
+                        let others = rows.filter { $0.field("presentationId") != model.presentation }
+                        if !others.isEmpty {
+                            ClassroomPPTList(report: ["presentation": others]) { id, name in
+                                model.openClassroomPPT(id: id, title: name, lessonID: route.id)
+                            }
+                        }
+                    }
                 }
             } else {
                 ContentUnavailableView("课堂连接不可用", systemImage: "person.crop.circle.badge.exclamationmark",
                                        description: Text("返回列表重新进入课堂。"))
             }
+        }
+        .navigationDestination(item: $tool) { destination in
+            destination.screen(model: model, lesson: route.id, course: title, report: report)
         }
         .wallpaperSurface()
         .appNavigationTitle(title)
@@ -147,18 +148,15 @@ private struct ClassroomInteractionRows: View {
 
     var body: some View {
         AppSection("课堂互动") {
-            NavigationLink { ClassroomQuestionsView(model: quiz) } label: {
-                NavigationRowLabel {
-                    Label("课堂题目", systemImage: "questionmark.circle")
-                    Spacer()
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        let pending = quiz.questions.filter { !$0.submitted && ($0.deadline.map { $0 > ContinuousClock().now } ?? true) }.count
-                        if pending > 0 && !quiz.finished {
-                            Text("\(pending) 待作答").font(.caption.bold()).foregroundStyle(Color.accentColor)
-                        } else { Text("\(quiz.questions.count)").foregroundStyle(.secondary) }
+            if model.isLessonFinished {
+                NavigationLink { ClassroomQuestionsView(model: quiz) } label: {
+                    NavigationRowLabel {
+                        Label("课堂题目", systemImage: "questionmark.circle")
+                        Spacer()
+                        Text("\(quiz.questions.count)").foregroundStyle(.secondary)
                     }
-                }
-            }.glassNavigationInteraction()
+                }.glassNavigationInteraction()
+            }
             NavigationLink { ClassroomDanmuView(model: model, danmu: danmu) } label: {
                 NavigationRowLabel {
                     Label("课堂弹幕", systemImage: "text.bubble")

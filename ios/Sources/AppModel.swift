@@ -9,8 +9,21 @@ struct Deck: Identifiable {
     var live: LiveContext? = nil
     var localPages: [URL]? = nil
     var archiveSourceID: String? = nil
+    var savedSource: String?
+    var startAtBeginning = false
+    var transitionID: String?
     var openExercises = false
+
     var exercises: [SlideExercise] = []
+
+    @MainActor func progressKey(_ api: RainAPI) -> String {
+        "reading." + OfflineStorage.key(api.service.rawValue + ":" + api.userID + ":" + (savedSource ?? offlineSourceKey))
+    }
+
+    @MainActor func savedIndex(_ api: RainAPI) -> Int {
+        guard live == nil, !startAtBeginning else { return 0 }
+        return min(max(0, slides.count - 1), max(0, UserDefaults.standard.integer(forKey: progressKey(api)) - 1))
+    }
 
     var offlineSourceKey: String {
         if let live { return "live:\(live.lessonID):\(live.presentationID):\(slides.count)" }

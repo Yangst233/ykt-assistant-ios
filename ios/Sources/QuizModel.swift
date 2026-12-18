@@ -248,12 +248,12 @@ final class QuizModel: ObservableObject {
             defer { if epoch == scope { tasks["ai"] = nil; analyzingID = nil; aiBusy = false } }
             do {
                 let photo = image ? try await api.slideImage(q.imageURLs) : nil
-                let result = try await QuizAI.analyze(q, configuration: config, image: photo)
+                let result = try await QuizAI.analyze(q, configuration: config, image: photo, account: api.service.rawValue + ":" + api.userID)
                 try Task.checkCancellation()
                 guard let current = question(id), current.round == q.round, current.signature == q.signature,
                       !current.submitted, !current.sending else { throw RainError.invalid("题目已变化，请重新分析") }
                 suggestions[id] = result
-                if let lesson, let index = questions.firstIndex(where: { $0.id == id }) {
+                if AIPreferences.current.saveAnswer, let lesson, let index = questions.firstIndex(where: { $0.id == id }) {
                     let item = ArchivedQuestion(id: "live:\(lesson.id):\(q.presentation):\(id)",
                         title: "\(questionSource) · 题目 \(index + 1)", question: q)
                     do {

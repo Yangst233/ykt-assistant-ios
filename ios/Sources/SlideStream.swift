@@ -58,7 +58,7 @@ struct SlideStream {
 
 extension QuizAI {
     static func conversation(body: JSON, endpoint: URL, configuration: AIConfiguration,
-                             includeUsage: Bool = true, update: @escaping @MainActor (AICompletion) -> Void) async throws -> AICompletion {
+                             includeUsage: Bool = true, probe: Bool = false, update: @escaping @MainActor (AICompletion) -> Void) async throws -> AICompletion {
         try Task.checkCancellation()
         var stream = SlideStream()
         var payload = body
@@ -68,10 +68,10 @@ extension QuizAI {
         settings.httpCookieStorage = nil
         settings.httpShouldSetCookies = false
         settings.urlCache = nil
-        settings.timeoutIntervalForResource = 240
+        settings.timeoutIntervalForResource = Double(AIPreferences.current.timeout) * 2.4
         let session = URLSession(configuration: settings, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: endpoint, timeoutInterval: 100)
+        var request = URLRequest(url: endpoint, timeoutInterval: Double(AIPreferences.current.timeout))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -90,10 +90,11 @@ extension QuizAI {
                 }
                 if String(decoding: detail, as: UTF8.self).contains("stream_options") {
                     return try await conversation(body: body, endpoint: endpoint, configuration: configuration,
-                                                  includeUsage: false, update: update)
+                                                  includeUsage: false, probe: probe, update: update)
                 }
             }
             try Task.checkCancellation()
+            if probe { throw RainError.invalid("未检测到流式响应") }
             return try await completion(body: body, endpoint: endpoint, configuration: configuration)
         }
         guard (200..<300).contains(status) else { throw RainError.invalid("AI 接口 HTTP \(status)") }
@@ -119,10 +120,12 @@ extension QuizAI {
             }
         }
         try Task.checkCancellation()
+        if probe && !sawEvent { throw RainError.invalid("未检测到流式响应") }
         if !sawEvent && !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return try decodeCompletion(Data(raw.utf8))
         }
         if !stream.hasContent {
+            if probe { throw RainError.invalid("未检测到流式响应") }
             return try await completion(body: body, endpoint: endpoint, configuration: configuration)
         }
         let result = stream.snapshot

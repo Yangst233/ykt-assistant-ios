@@ -259,7 +259,7 @@ struct QuestionView: View {
             } else {
                 Button("分析题目") {
                     do {
-                        let config = try AIConfiguration.load()
+                        let config = try AIConfiguration.load(.quiz)
                         if config.address.isEmpty { settings = true; return }
                         _ = try config.endpoint()
                         configuration = config
@@ -283,7 +283,8 @@ struct QuestionView: View {
                     Text("模型自评：\(result.confidence.formatted(.percent.precision(.fractionLength(0))))")
                     if !q.submitted { Button("填入草稿") { confirmApply = true }.disabled(q.sending) }
                 } else { Text("模型未给出可填入的答案") }
-                DisclosureGroup("查看解析") { Text(result.reason).textSelection(.enabled) }
+                if AIPreferences.current.expandAnswer { Text(result.reason).textSelection(.enabled) }
+                else { DisclosureGroup("查看解析") { Text(result.reason).textSelection(.enabled) } }
             }
         }
     }
@@ -319,46 +320,5 @@ private struct QuestionImage: View {
                 if image == nil { failed = true }
             } catch { if !Task.isCancelled { failed = true } }
         }
-    }
-}
-
-struct AISettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var configuration = AIConfiguration()
-    @State private var error: String?
-    @State private var loaded = false
-
-    var body: some View {
-        MaterialForm {
-            AppSection("服务配置") {
-                TextField("HTTPS 接口地址", text: $configuration.address).keyboardType(.URL)
-                TextField("模型名称", text: $configuration.model)
-                SecureField("API Key", text: $configuration.key)
-            }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            Section {
-                Text("使用 OpenAI 兼容 Chat Completions 接口。课堂分析需支持 JSON 模式，PPT 对话需使用支持图片的模型。发送时会附带所选页面和最近的对话。")
-            }
-        }
-        .wallpaperSurface()
-        .appNavigationTitle("AI 设置")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
-                    do { try configuration.save(); dismiss() }
-                    catch { self.error = error.localizedDescription }
-                }
-            }
-        }
-        .onAppear {
-            guard !loaded else { return }
-            loaded = true
-            do { configuration = try AIConfiguration.load() }
-            catch { self.error = error.localizedDescription }
-        }
-        .alert("AI 设置", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") { error = nil }
-        } message: { Text(error ?? "") }
     }
 }
