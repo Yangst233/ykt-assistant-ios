@@ -12,6 +12,7 @@ struct DeckView: View {
     var retryFollow: (() -> Void)? = nil
     var classroomModel: AppModel? = nil
     @State private var showsDanmu = false
+    @State private var showsExercises = false
     @EnvironmentObject private var offlineDownloads: OfflineDownloadQueue
     @State private var downloadNotice: String?
     @State private var noticeID: UUID?
@@ -30,12 +31,15 @@ struct DeckView: View {
     @State private var exportName = ""
     @State private var namingDeck: Deck?
     @State private var retry = 0
-    @State private var saved = false
+    @State private var pagePicker = false
+    @State private var controlsRevision = 0
+    @State private var downloaded = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var zoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @GestureState private var pinchScale: CGFloat = 1
     @GestureState private var dragOffset: CGSize = .zero
-    @State private var showsLandscapeControls = true
+    @State private var controlsVisible = true
 
     var body: some View {
         NavigationStack {
@@ -46,13 +50,21 @@ struct DeckView: View {
                         landscapeViewport
                     } else {
                         VStack {
-                            slideViewport()
-                            portraitControls
+                            slideViewport(toggleControls: toggleReaderControls)
+                            if controlsVisible { portraitControls }
                             readerStatus
                         }
                     }
                 }
-                .toolbar(landscape ? .hidden : .visible, for: .navigationBar)
+                .toolbar(landscape || !controlsVisible ? .hidden : .visible, for: .navigationBar)
+                .onChange(of: landscape) { _, _ in controlsVisible = true }
+                .task(id: "\(landscape):\(controlsVisible):\(controlsRevision):\(voiceOver):\(zoom):\(exports.running)") {
+                    guard landscape, controlsVisible, !voiceOver, !exports.running else { return }
+                    do {
+                        try await Task.sleep(for: .seconds(3))
+                        withAnimation { controlsVisible = false }
+                    } catch {}
+                }
             }
             .background { FrostedReaderBackground() }
             .appNavigationTitle(deck.title)
@@ -62,6 +74,7 @@ struct DeckView: View {
                 ToolbarItem(placement: .primaryAction) { readerMenu }
             }
             .onChange(of: deck.id, initial: true) { _, _ in
+                if deck.openExercises { showsExercises = true }
                 index = deck.index(for: teacherPage ?? deck.live?.initialPage) ?? 0
             }
             .onChange(of: teacherPage) { _, page in
@@ -128,6 +141,33 @@ struct DeckView: View {
                 }
                 .presentationDetents([.medium])
             }
+            .task(id: "\(deck.id):\(offlineDownloads.libraryRevision)") {
+                downloaded = false
+                guard deck.localPages == nil, let dir = try? OfflineStorage.directory(api.service.rawValue + ":" + api.userID) else { return }
+                downloaded = OfflineStorage.decks(dir).contains { $0.sourceKey == deck.offlineSourceKey }
+            }
+            .sheet(isPresented: $pagePicker) {
+                PageBrowser(deck: deck, api: api, current: index) { page in
+                    followTeacher?.wrappedValue = false
+                    index = page
+                    resetZoom()
+                    pagePicker = false
+                }.id(deck.id)
+            }
+            .sheet(isPresented: $showsExercises) {
+                if let classroomModel, let live = deck.live {
+                    NavigationStack {
+                        SlideExercisesView(deck: deck, api: api, live: live, quiz: classroomModel.quiz) { page in
+                            guard deck.slides.indices.contains(page) else { return }
+                            followTeacher?.wrappedValue = false
+                            resetZoom()
+                            index = page
+                            showsExercises = false
+                        }
+                        .id(deck.id)
+                    }
+                }
+            }
             .sheet(isPresented: $showsDanmu) {
                 if let classroomModel {
                     NavigationStack {
@@ -161,7 +201,6 @@ struct DeckView: View {
             .sheet(item: $automaticShare) { request in
                 ExportActivitySheet(file: request.file)
             }
-            .alert("图片已保存", isPresented: $saved) { Button("好") {} }
             .alert("课件", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好") { error = nil }
             } message: { Text(error ?? "") }
@@ -211,16 +250,21 @@ struct DeckView: View {
                 Toggle("显示弹幕", isOn: $showsScrollingDanmu)
             }
             if classroomModel != nil {
+                Button("课件习题扫描", systemImage: "doc.text.magnifyingglass") { showsExercises = true }
                 Button("课堂弹幕", systemImage: "text.bubble") { showsDanmu = true }
             }
+            Divider()
             Button("保存当前图片", systemImage: "photo") { save() }.disabled(image == nil || exports.running)
+            Menu("导出课件", systemImage: "square.and.arrow.up") {
             Button("导出 PPTX", systemImage: "document") { preparePPTX() }.disabled(exports.running)
             Button("导出 ZIP", systemImage: "archivebox") { exports.start(deck, api: api, pptx: false, name: nil) }.disabled(exports.running)
             Button("导出 PDF", systemImage: "doc.richtext") {
                 exports.start(deck, api: api, pptx: false, name: nil, pdf: true)
             }
             .disabled(exports.running)
-            if deck.localPages == nil, !api.userID.isEmpty {
+            }
+            if downloaded { Label("已保存至课件库", systemImage: "checkmark.circle") }
+            else if deck.localPages == nil, !api.userID.isEmpty {
                 Button("保存至离线课件库", systemImage: "arrow.down.circle") {
                     let message = offlineDownloads.enqueue(deck: deck, api: api)
                     downloadNotice = message
@@ -228,6 +272,7 @@ struct DeckView: View {
                     AccessibilityNotification.Announcement(message).post()
                 }
             }
+            Divider()
             Button("重新载入当前页", systemImage: "arrow.clockwise") {
                 if let key = slideCacheKey {
                     appearance.removeCachedPPTImage(key)
@@ -340,17 +385,22 @@ struct DeckView: View {
 
     private func movePage(by offset: Int) {
         guard followTeacher?.wrappedValue != true, deck.slides.indices.contains(index + offset) else { return }
+        controlsRevision += 1
         index += offset
+    }
+
+    private func toggleReaderControls() {
+        withAnimation(.easeInOut(duration: 0.2)) { controlsVisible.toggle() }
     }
 
     private var landscapeViewport: some View {
         ZStack {
             slideViewport {
-                withAnimation(.easeInOut(duration: 0.2)) { showsLandscapeControls.toggle() }
+                withAnimation(.easeInOut(duration: 0.2)) { controlsVisible.toggle() }
             }
             .ignoresSafeArea()
 
-            if showsLandscapeControls {
+            if controlsVisible {
                 VStack {
                     HStack(spacing: 12) {
                         Button("关闭") { dismiss() }
@@ -362,7 +412,7 @@ struct DeckView: View {
                             .frame(maxWidth: .infinity)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityAction(named: Text("隐藏播放器控件")) {
-                                showsLandscapeControls = false
+                                controlsVisible = false
                             }
                         readerMenu.modifier(ReaderControlButton())
                     }
@@ -384,7 +434,7 @@ struct DeckView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if zoom != 1 { resetZoomButton.padding(.bottom, 8) }
+            if controlsVisible && zoom != 1 { resetZoomButton.padding(.bottom, 8) }
         }
     }
 
@@ -392,7 +442,7 @@ struct DeckView: View {
         Button {
             withAnimation(.easeInOut(duration: 0.2)) { resetZoom() }
         } label: {
-            Label("还原", systemImage: "arrow.counterclockwise")
+            Label("还原 · \(zoom.formatted(.percent.precision(.fractionLength(0))))", systemImage: "arrow.counterclockwise")
                 .frame(minHeight: 44)
         }
         .modifier(ReaderControlButton())
@@ -461,7 +511,11 @@ struct DeckView: View {
     }
 
     private var pageCount: some View {
-        Text("\(index + 1) / \(deck.slides.count)")
+        Button { pagePicker = true } label: {
+            Text("\(index + 1) / \(deck.slides.count)").frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("打开缩略图和跳页面板")
             .font(.footnote.monospacedDigit())
             .appTextStyle(.detail, fallback: .secondary)
             .accessibilityLabel("第 \(index + 1) 页，共 \(deck.slides.count) 页")
@@ -495,7 +549,8 @@ struct DeckView: View {
                 try await PHPhotoLibrary.shared().performChanges {
                     PHAssetChangeRequest.creationRequestForAsset(from: image)
                 }
-                saved = true
+                downloadNotice = "图片已保存"
+                noticeID = UUID()
             } catch { self.error = error.localizedDescription }
         }
     }

@@ -95,10 +95,12 @@ private struct AppTextStyle: ViewModifier {
     let fallback: HierarchicalShapeStyle?
 
     func body(content: Content) -> some View {
-        let palette = appearance.textAppearance[scheme]
+        let palette = appearance.inkMode == .custom ? appearance.textAppearance[scheme] : TextPalette()
         let shadow: TitleShadowStyle? = role == .largeTitle ? palette.largeShadow : role == .smallTitle ? palette.smallShadow : nil
         let styled = content.foregroundStyleIfSet(palette.color(for: role), fallback: fallback)
-        if let shadow, shadow.enabled {
+        if appearance.inkMode == .smart && (role == .largeTitle || role == .smallTitle) {
+            content.modifier(LocalInk(header: true))
+        } else if let shadow, shadow.enabled {
             styled
                 .shadow(color: shadow.renderedColor, radius: role == .largeTitle ? 3 : 2, x: 0, y: 1)
         } else {
@@ -171,7 +173,7 @@ private struct AppNavigationTextStyle: ViewModifier {
     var appliesTitleAttributes = true
 
     func body(content: Content) -> some View {
-        let palette = appearance.textAppearance[scheme]
+        let palette = appearance.inkMode == .custom ? appearance.textAppearance[scheme] : TextPalette()
         content
             .tint(palette.color(for: .action))
             .background {

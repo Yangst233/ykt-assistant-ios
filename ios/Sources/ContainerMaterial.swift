@@ -203,6 +203,7 @@ private struct GlassSection: View {
                                 .accessibilityHidden(true)
                         }
                     }
+                    .modifier(LocalInk(header: false))
                 }
             }
             .containerSurface(material, in: shape)

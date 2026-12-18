@@ -11,6 +11,10 @@ struct TextAppearanceSettings: View {
 
     var body: some View {
         MaterialForm {
+            SettingsPickerRow("文字颜色", value: appearance.inkMode.rawValue, selection: $appearance.inkMode) {
+                ForEach(InkMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
+            }.ownsGlassRowLayout()
+            if appearance.inkMode == .custom {
             Picker("配色模式", selection: $scheme) {
                 Text("浅色").tag(ColorScheme.light)
                 Text("深色").tag(ColorScheme.dark)
@@ -53,6 +57,12 @@ struct TextAppearanceSettings: View {
                 .background(scheme == .dark ? Color.black : Color.white, in: RoundedRectangle(cornerRadius: 12))
             }
             Button("恢复当前模式默认值", role: .destructive) { palette = TextPalette() }
+            } else {
+                AppSection("实时预览") {
+                    Text("课程名称").font(.headline).appTextStyle(.contentTitle)
+                    Text("教师与班级").appTextStyle(.secondary, fallback: .secondary)
+                }
+            }
         }
         .wallpaperSurface()
         .appNavigationTitle("文字与标题")

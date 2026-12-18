@@ -96,7 +96,7 @@ final class OfflineDownloadQueue: ObservableObject {
             let status: Status
             do {
                 let directory = try OfflineStorage.directory(next.account)
-                try await OfflineStorage.download(request.deck, api: request.api, into: directory) { page in
+                try await OfflineStorage.download(request.deck, api: request.api, into: directory, id: id) { page in
                     if let index = self.index(for: id), self.entries[index].status == .downloading {
                         self.entries[index].page = page
                     }

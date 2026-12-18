@@ -223,11 +223,13 @@ final class RainAPI {
         let data = try await request("/api/v3/lesson/presentation/fetch",
             query: [.init(name: "presentation_id", value: presentation)], bearer: lesson.bearer).0.object("data")
         guard data["id"] == nil || data.field("id") == presentation else { throw RainError.invalid("课件关联") }
-        let slides = try Deck.slideImages(data.rows("slides"))
+        let rows = try data.rows("slides")
+        let slides = Deck.slideImages(rows)
         guard !slides.isEmpty else { throw RainError.invalid("暂无可查看的课件页面") }
         let title = data.field("title").trimmingCharacters(in: .whitespacesAndNewlines)
         return Deck(title: title.isEmpty ? "实时课件" : title, slides: slides,
-                    live: .init(lessonID: lesson.id, presentationID: presentation, initialPage: page))
+                    live: .init(lessonID: lesson.id, presentationID: presentation, initialPage: page),
+                    exercises: SlideExercise.scan(rows))
     }
 
     func slideImage(_ candidates: [String]) async throws -> Data {

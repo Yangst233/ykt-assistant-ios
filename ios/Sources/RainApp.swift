@@ -38,6 +38,10 @@ struct Home: View {
     @State private var showingJoin = false
     @State private var pendingJoin: String?
     @State private var classroomSearch = ""
+    @EnvironmentObject private var downloads: OfflineDownloadQueue
+    @State private var feedSearch = ""
+    @State private var removing: Account?
+    @State private var copied = false
     @State private var course = ""
     @State private var type = ""
 
@@ -110,6 +114,7 @@ struct Home: View {
         .onChange(of: model.selected) { _, _ in
             classroomPath = []
             activityPath = []
+            feedSearch = ""
             course = ""
             type = ""
         }
@@ -211,26 +216,46 @@ struct Home: View {
             if model.selected == nil {
                 ContentUnavailableView("请先登录", systemImage: "person.crop.circle.badge.exclamationmark")
             } else if model.live.isEmpty && !model.busy {
-                ContentUnavailableView("暂无正在上课的课程", systemImage: "play.circle")
+                ContentUnavailableView {
+                    Label("暂无正在上课的课程", systemImage: "play.circle")
+                } actions: {
+                    Button("刷新课程") { model.run { try await model.loadCourses() } }
+                    Button("加入课堂") { showingJoin = true }
+                }
             } else {
                 ForEach(model.live.indices, id: \.self) { index in
                     let row = model.live[index]
                     let lessonID = row.field("lessonId")
+                    Section {
                     Button {
                         model.enter(lessonID)
                     } label: {
                         NavigationRowLabel(showsArrowInNativeList: true) {
-                            Text(courseName(row).nonempty ?? "课堂 " + lessonID)
+                            LiveCourseCard(model: model, lessonID: lessonID, title: courseName(row).nonempty ?? "课堂 " + lessonID,
+                                           room: model.courses.first { $0.field("course_id") == row.field("courseId") }?.field("classroom_name") ?? "")
                         }
                     }
                     .glassNavigationInteraction()
                     .contextMenu {
-                        Button("复制课堂 ID") { UIPasteboard.general.string = lessonID }
+                        Button("复制课堂 ID") {
+                            UIPasteboard.general.string = lessonID
+                            copied = true
+                        }
+                    }
                     }
                 }
             }
         }
         .wallpaperSurface()
+        .overlay(alignment: .bottom) {
+            if copied { Text("已复制课堂 ID").padding().background(.regularMaterial, in: Capsule()).allowsHitTesting(false) }
+        }
+        .task(id: copied) {
+            if copied {
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { copied = false }
+            }
+        }
         .refreshable { model.run { try await model.loadCourses() } }
     }
 
@@ -273,38 +298,45 @@ struct Home: View {
                 ContentUnavailableView("请先登录", systemImage: "person.crop.circle")
             } else {
                 let courses = Set(model.feed.map { $0.field("courseName") }.filter { !$0.isEmpty }).sorted()
-                Section {
-                    SettingsPickerRow("课程", value: course.isEmpty ? "全部" : course, selection: $course) {
-                        Text("全部").tag("")
-                        ForEach(courses, id: \.self) { Text($0).tag($0) }
+                HStack {
+                    Menu {
+                        Picker("课程", selection: $course) {
+                            Text("全部课程").tag("")
+                            ForEach(courses, id: \.self) { Text($0).tag($0) }
+                        }
+                    } label: { Label(course.nonempty ?? "全部课程", systemImage: "books.vertical").lineLimit(1) }
+                    Spacer()
+                    Menu {
+                        Picker("类型", selection: $type) {
+                            Text("全部类型").tag("")
+                            Text("课堂").tag("14")
+                            Text("作业").tag("5")
+                        }
+                    } label: {
+                        Label(type == "14" ? "课堂" : type == "5" ? "作业" : "全部类型", systemImage: "line.3.horizontal.decrease")
+                            .fixedSize()
                     }
-                    .ownsGlassRowLayout()
-                    SettingsPickerRow("类型", value: type == "14" ? "课堂" : type == "5" ? "作业" : "全部", selection: $type) {
-                        Text("全部").tag("")
-                        Text("课堂").tag("14")
-                        Text("作业").tag("5")
-                    }
-                    .ownsGlassRowLayout()
-                    Button("刷新动态") { Task { await model.refreshFeed(reset: true) } }
-                        .disabled(model.loadingFeed)
                 }
-                if let error = model.feedError { Text(error).foregroundStyle(.secondary) }
-                if let updated = model.feedUpdated {
-                    Text("本地动态更新于 \(updated.formatted())").font(.footnote).foregroundStyle(.secondary)
+                .buttonStyle(.borderless)
+                if let error = model.feedError {
+                    VStack(alignment: .leading) {
+                        Text(error)
+                        if let updated = model.feedUpdated { Text("显示缓存 · \(updated.formatted())").font(.footnote) }
+                    }
                 }
                 if model.loadingFeed && model.feed.isEmpty { ProgressView("正在刷新动态") }
-                ForEach(model.feed.indices, id: \.self) { index in
-                    let item = model.feed[index]
-                    if (type.isEmpty || item.field("coursewareType") == type)
-                        && (course.isEmpty || item.field("courseName") == course) {
-                        if item.field("coursewareType") == "14" {
-                            NavigationLink(value: ActivityClassroomRoute(
-                                id: item.field("coursewareId"),
-                                title: item.field("coursewareTitle").nonempty ?? item.field("courseName")
-                            )) { NavigationRowLabel { activityLabel(item) } }
-                                .glassNavigationInteraction()
-                        } else {
-                            activityLabel(item)
+                let groups = feedGroups
+                if groups.isEmpty && !model.loadingFeed { Text("暂无匹配的动态").foregroundStyle(.secondary) }
+                ForEach(groups, id: \.day) { group in
+                    AppSection(group.title) {
+                        ForEach(group.rows.indices, id: \.self) { index in
+                            let item = group.rows[index]
+                            if item.field("coursewareType") == "14" {
+                                NavigationLink(value: ActivityClassroomRoute(id: item.field("coursewareId"),
+                                    title: item.field("coursewareTitle").nonempty ?? item.field("courseName"))) {
+                                    NavigationRowLabel { activityLabel(item) }
+                                }.glassNavigationInteraction()
+                            } else { activityLabel(item) }
                         }
                     }
                 }
@@ -315,30 +347,46 @@ struct Home: View {
             }
         }
         .wallpaperSurface()
+        .searchable(text: $feedSearch, prompt: "搜索已加载的动态")
         .refreshable { await model.refreshFeed(reset: true) }
     }
 
+    private var feedGroups: [FeedDay] {
+        let matches = model.feed.filter { row in
+            (type.isEmpty || row.field("coursewareType") == type) &&
+            (course.isEmpty || row.field("courseName") == course) &&
+            (feedSearch.isEmpty || ["courseName", "coursewareTitle", "teacher"].contains { row.field($0).localizedStandardContains(feedSearch) })
+        }
+        let groups = Dictionary(grouping: matches) { row in
+            guard let ms = Double(row.field("createTime")) else { return Date.distantPast }
+            return Calendar.current.startOfDay(for: Date(timeIntervalSince1970: ms / 1000))
+        }
+        return groups.map { FeedDay(day: $0.key, rows: $0.value) }.sorted { $0.day > $1.day }
+    }
+
     private func activityLabel(_ row: JSON) -> some View {
+        HStack {
+        Image(systemName: row.field("coursewareType") == "14" ? "person.2.fill" : "doc.text")
+            .foregroundStyle(Color.accentColor)
         VStack(alignment: .leading, spacing: 4) {
             Text(row.field("coursewareTitle").nonempty ?? row.field("courseName"))
                 .font(.body).appTextStyle(.contentTitle, fallback: .primary)
             Text(row.field("courseName")).font(.subheadline).appTextStyle(.secondary, fallback: .secondary)
             if let ms = Double(row.field("createTime")) {
-                Text(Date(timeIntervalSince1970: ms / 1000), format: .dateTime)
+                Text(Date(timeIntervalSince1970: ms / 1000), format: .dateTime.hour().minute())
                     .font(.footnote).appTextStyle(.detail, fallback: .secondary)
             }
         }
         .lineSpacing(3)
+        }
     }
 
-    private var settings: some View {
+    private var accountManagement: some View {
         MaterialList {
             SettingsPickerRow("服务", value: model.service.title, selection: Binding(get: { model.service }, set: model.switchService)) {
                 ForEach(Service.allCases) { Text($0.title).tag($0) }
             }
             .ownsGlassRowLayout()
-            NavigationLink { AISettingsView() } label: { NavigationRowLabel { Text("AI 设置") } }
-                .glassNavigationInteraction()
             AppSection("已保存账号") {
                 ForEach(model.accounts) { account in
                     Button {
@@ -356,10 +404,10 @@ struct Home: View {
                         }
                     }
                     .swipeActions {
-                        Button("移除", role: .destructive) { model.delete(account) }
+                        Button("移除", role: .destructive) { removing = account }
                     }
                     .contextMenu {
-                        Button("移除账号", systemImage: "trash", role: .destructive) { model.delete(account) }
+                        Button("移除账号", systemImage: "trash", role: .destructive) { removing = account }
                     }
                 }
             }
@@ -372,49 +420,50 @@ struct Home: View {
                 }
                 if let status = model.loginStatus { Text(status).foregroundStyle(.secondary) }
             }
-            AppSection("设置") {
-                NavigationLink { OfflineDownloadList(account: model.selected) } label: {
-                    NavigationRowLabel { Label("下载列表", systemImage: "arrow.down.circle") }
+        }
+        .wallpaperSurface()
+        .appNavigationTitle("账号管理")
+        .confirmationDialog("移除这个账号？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { account in
+            Button("移除 \(account.name)", role: .destructive) { model.delete(account) }
+        }
+    }
+
+    private var settings: some View {
+        MaterialList {
+            NavigationLink { accountManagement } label: {
+                NavigationRowLabel {
+                    HStack(spacing: 14) {
+                        if let avatar = model.accountAvatar {
+                            Image(uiImage: avatar).resizable().scaledToFill().frame(width: 54, height: 54).clipShape(Circle())
+                        } else { Image(systemName: "person.crop.circle.fill").font(.system(size: 46)).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            let account = model.accounts.first { $0.id == model.selected }
+                            Text(account?.name.nonempty ?? account?.userID ?? "登录或添加账号").font(.headline)
+                            Text(model.service.title + " · 账号管理").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                .glassNavigationInteraction()
-                NavigationLink { DanmuSettingsView() } label: {
-                    NavigationRowLabel { Label("弹幕设置", systemImage: "text.bubble") }
-                }
-                .glassNavigationInteraction()
-                NavigationLink {
-                    MaterialForm { AppearanceSettings() }
-                        .wallpaperSurface()
-                        .appNavigationTitle("外观")
-                } label: {
-                    NavigationRowLabel { Label("外观", systemImage: "circle.lefthalf.filled") }
-                }
-                .glassNavigationInteraction()
-                NavigationLink {
-                    pptSettings
-                } label: {
-                    NavigationRowLabel { Label("PPT", systemImage: "rectangle.on.rectangle") }
-                }
-                .glassNavigationInteraction()
-            }
+            }.glassNavigationInteraction()
             AppSection("资料库") {
-                NavigationLink { OfflineDeckLibrary(model: model) } label: {
-                    NavigationRowLabel { Label("离线课件库", systemImage: "arrow.down.circle") }
+                SettingsLink("离线课件库", "books.vertical.fill", .teal) { OfflineDeckLibrary(model: model) }
+                SettingsLink("下载列表", "arrow.down.circle.fill", .blue, count: downloads.entries.filter {
+                    $0.account == model.selected && ($0.status == .queued || $0.status == .downloading)
+                }.count) { OfflineDownloadList(model: model) }
+                SettingsLink("AI 答案库", "tray.full.fill", .indigo) { AIAnswerLibrary(account: model.selected) }
+            }
+            AppSection("设置") {
+                SettingsLink("外观", "paintpalette.fill", .purple) {
+                    MaterialForm { AppearanceSettings() }.wallpaperSurface().appNavigationTitle("外观")
                 }
-                .glassNavigationInteraction()
-                NavigationLink { AIAnswerLibrary(account: model.selected) } label: {
-                    NavigationRowLabel { Label("AI 答案库", systemImage: "tray.full") }
-                }
-                .glassNavigationInteraction()
+                SettingsLink("PPT 播放器", "rectangle.on.rectangle", .orange) { pptSettings }
+                SettingsLink("弹幕", "text.bubble.fill", .blue) { DanmuSettingsView() }
+                SettingsLink("AI 服务", "sparkles", .indigo) { AISettingsView() }
+                SettingsLink("存储与缓存", "internaldrive.fill", .gray) { StoragePanel(model: model) }
             }
             AppSection("应用信息") {
-                NavigationLink { AppInformationView(licenses: true) } label: {
-                    NavigationRowLabel { Label("开放源代码许可", systemImage: "doc.text") }
-                }
-                .glassNavigationInteraction()
-                NavigationLink { AppInformationView(licenses: false) } label: {
-                    NavigationRowLabel { Label("关于", systemImage: "info.circle") }
-                }
-                .glassNavigationInteraction()
+                SettingsLink("关于", "info.circle.fill", .blue) { AppInformationView(licenses: false) }
+                SettingsLink("开放源代码许可", "doc.text.fill", .gray) { AppInformationView(licenses: true) }
             }
         }
         .wallpaperSurface()

@@ -49,7 +49,6 @@ struct QuestionView: View {
             if let q = model.question(id) {
                 if let spec = q.specification {
                     Section {
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in Text(status(q)) }
                         let text = QuizAI.plain(spec.field("body"))
                         if !text.isEmpty { Text(text).textSelection(.enabled) }
                         if !q.imageURLs.isEmpty { QuestionImage(model: model, q: q) }
@@ -57,10 +56,6 @@ struct QuestionView: View {
                     AppSection("答案") { answer(q) }
                         .disabled(q.sending || q.submitted)
                     if (1...6).contains(q.type), !q.submitted {
-                        Section {
-                            Button("确认答案") { confirmRound = q.round; confirmSubmit = true }
-                                .disabled(q.sending || photoProgress != nil || !photos.isEmpty)
-                        }
                         aiSection(q)
                     }
                 } else if model.loading.contains(id) {
@@ -74,6 +69,25 @@ struct QuestionView: View {
         }
         .wallpaperSurface()
         .appNavigationTitle("课堂题目")
+        .safeAreaInset(edge: .top) {
+            if let q = model.question(id) {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let remaining = q.deadline.map { ContinuousClock().now.duration(to: $0).components.seconds }
+                    let urgent = !model.finished && !q.submitted && remaining.map { $0 >= 0 && $0 <= 30 } == true
+                    Text(status(q)).font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(urgent ? Color.orange : .primary)
+                        .frame(maxWidth: .infinity).padding(8).background(.bar)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let q = model.question(id), (1...6).contains(q.type), !q.submitted {
+                Button("确认答案") { confirmRound = q.round; confirmSubmit = true }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(q.sending || photoProgress != nil || !photos.isEmpty)
+                    .frame(maxWidth: .infinity).padding(8).background(.bar)
+            }
+        }
         .onChange(of: model.question(id)?.round, initial: true) { _, _ in
             photos = []
             if model.question(id)?.specification == nil { model.load(id) }
@@ -144,7 +158,7 @@ struct QuestionView: View {
                     }
                 } label: {
                     Label("\(key)  \(QuizAI.plain(choice.field("value")))",
-                          systemImage: q.draft.options.contains(key) ? "checkmark.circle.fill" : "circle")
+                          systemImage: q.maximum > 1 ? (q.draft.options.contains(key) ? "checkmark.square.fill" : "square") : (q.draft.options.contains(key) ? "checkmark.circle.fill" : "circle"))
                 }
                 .disabled(key.isEmpty)
             }
@@ -185,7 +199,7 @@ struct QuestionView: View {
         }
     }
 
-    private func aiSection(_ q: ClassroomQuestion) -> some View {
+    @ViewBuilder private func aiSection(_ q: ClassroomQuestion) -> some View {
         AppSection("AI 分析") {
             if !q.imageURLs.isEmpty { Toggle("附带题目课件截图", isOn: $useImage).disabled(model.aiBusy) }
             if model.aiBusy {
@@ -203,9 +217,11 @@ struct QuestionView: View {
                     } catch { localError = error.localizedDescription }
                 }.disabled(q.sending)
             }
-            if let result = model.suggestion, result.questionID == id, result.round == q.round, result.signature == q.signature {
+        }
+        if let result = model.suggestion, result.questionID == id, result.round == q.round, result.signature == q.signature {
+            AppSection("AI 建议") {
                 if result.status == "answered" {
-                    if !result.draft.options.isEmpty { Text("建议选项：\(q.keys.filter(result.draft.options.contains).joined(separator: "、"))") }
+                    if !result.draft.options.isEmpty { Text("建议选项：\(q.keys.filter(result.draft.options.contains).joined(separator: "、"))").font(.headline) }
                     ForEach(Array(result.draft.blanks.enumerated()), id: \.offset) { index, text in
                         Text("第 \(index + 1) 空：\(text)")
                     }
@@ -213,7 +229,7 @@ struct QuestionView: View {
                     Text("模型自评：\(result.confidence.formatted(.percent.precision(.fractionLength(0))))")
                     Button("填入草稿") { confirmApply = true }.disabled(q.sending)
                 } else { Text("模型未给出可填入的答案") }
-                Text(result.reason).textSelection(.enabled)
+                DisclosureGroup("查看解析") { Text(result.reason).textSelection(.enabled) }
             }
         }
     }

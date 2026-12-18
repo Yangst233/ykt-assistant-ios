@@ -33,7 +33,7 @@ enum OfflineStorage {
 
     struct SavedDeck: Codable, Identifiable {
         let id: UUID
-        let title: String
+        var title: String
         let count: Int
         let bytes: Int
         let date: Date
@@ -57,10 +57,9 @@ enum OfflineStorage {
         }.sorted { $0.date > $1.date }
     }
 
-    static func download(_ deck: Deck, api: RainAPI, into directory: URL,
+    static func download(_ deck: Deck, api: RainAPI, into directory: URL, id: UUID = UUID(),
                          progress: @escaping @MainActor (Int) -> Void) async throws {
         guard !deck.slides.isEmpty else { throw RainError.invalid("课件没有页面") }
-        let id = UUID()
         let temporary = directory.appendingPathComponent(".partial-" + id.uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: temporary) }

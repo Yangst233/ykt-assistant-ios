@@ -9,6 +9,8 @@ struct Deck: Identifiable {
     var live: LiveContext? = nil
     var localPages: [URL]? = nil
     var archiveSourceID: String? = nil
+    var openExercises = false
+    var exercises: [SlideExercise] = []
 
     var offlineSourceKey: String {
         if let live { return "live:\(live.lessonID):\(live.presentationID):\(slides.count)" }

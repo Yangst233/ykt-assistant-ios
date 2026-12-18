@@ -38,6 +38,12 @@ enum PPTPreload: Int, CaseIterable, Identifiable {
 
 @MainActor
 final class AppAppearance: ObservableObject {
+    @Published var inkMode = InkMode(rawValue: UserDefaults.standard.string(forKey: "inkMode") ?? "") ?? .custom {
+        didSet { UserDefaults.standard.set(inkMode.rawValue, forKey: "inkMode") }
+    }
+    private(set) var sample = WallpaperSample(nil)
+    func clearMemoryCache() { pptCache.removeAllObjects() }
+
     @Published var textAppearance = TextAppearance.stored() {
         didSet {
             if let data = try? JSONEncoder().encode(textAppearance) {
@@ -69,13 +75,16 @@ final class AppAppearance: ObservableObject {
         }
     }
     private let pptCache = NSCache<NSString, UIImage>()
-    @Published private(set) var wallpaper: UIImage?
+    @Published private(set) var wallpaper: UIImage? {
+        didSet { sample = WallpaperSample(wallpaper) }
+    }
 
     init() {
         pptCache.totalCostLimit = 64 * 1024 * 1024
         pptCache.countLimit = 24
         if let url = try? Self.wallpaperURL(), let data = try? Data(contentsOf: url) {
             wallpaper = UIImage(data: data)
+            sample = WallpaperSample(wallpaper)
         }
     }
 
@@ -93,6 +102,42 @@ final class AppAppearance: ObservableObject {
 
     func removeCachedPPTImage(_ key: String) {
         pptCache.removeObject(forKey: key as NSString)
+    }
+
+    private struct Preset: Codable {
+        let theme: String
+        let material: String
+        let ink: String
+        let palette: TextAppearance
+        let density: Double
+        let overlay: Double
+        let wallpaper: Data?
+    }
+
+    private func presetURL() throws -> URL {
+        try Self.wallpaperURL().deletingLastPathComponent().appendingPathComponent("appearance.plist")
+    }
+
+    func savePreset() throws {
+        let bytes = wallpaper == nil ? nil : try Data(contentsOf: Self.wallpaperURL())
+        let preset = Preset(theme: theme.rawValue, material: containerMaterial.rawValue, ink: inkMode.rawValue,
+                            palette: textAppearance, density: glassDensity, overlay: wallpaperOverlayOpacity, wallpaper: bytes)
+        try PropertyListEncoder().encode(preset).write(to: presetURL(), options: [.atomic, .completeFileProtection])
+    }
+
+    func restorePreset() throws {
+        let preset = try PropertyListDecoder().decode(Preset.self, from: Data(contentsOf: presetURL()))
+        if let data = preset.wallpaper {
+            guard let image = UIImage(data: data) else { throw RainError.invalid("壁纸") }
+            try data.write(to: Self.wallpaperURL(), options: [.atomic, .completeFileProtection])
+            wallpaper = image
+        } else { try removeWallpaper() }
+        theme = AppTheme(rawValue: preset.theme) ?? .system
+        containerMaterial = ContainerMaterial(rawValue: preset.material) ?? .standard
+        inkMode = InkMode(rawValue: preset.ink) ?? .system
+        textAppearance = preset.palette
+        glassDensity = preset.density
+        wallpaperOverlayOpacity = preset.overlay
     }
 
     private static func wallpaperURL() throws -> URL {
@@ -178,6 +223,12 @@ struct AppearanceSettings: View {
     @State private var loading = false
 
     var body: some View {
+        AppSection("实时预览") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("雨课堂助手").font(.title2.bold()).appTextStyle(.contentTitle)
+                Text("课程、课件与课堂互动").appTextStyle(.secondary, fallback: .secondary)
+            }
+        }
         AppSection("外观") {
             SettingsPickerRow("主题", value: appearance.theme.title, selection: $appearance.theme) {
                 ForEach(AppTheme.allCases) { theme in
@@ -188,7 +239,7 @@ struct AppearanceSettings: View {
             NavigationLink {
                 TextAppearanceSettings()
             } label: {
-                NavigationRowLabel { Label("文字与标题", systemImage: "textformat") }
+                NavigationRowLabel { Label("文字颜色与标题", systemImage: "textformat") }
             }
             .glassNavigationInteraction()
             SettingsPickerRow("容器材质", value: appearance.containerMaterial.title, selection: $appearance.containerMaterial) {
@@ -222,7 +273,7 @@ struct AppearanceSettings: View {
                 do { try await appearance.setWallpaper(selection) }
                 catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             }
-            .alert("壁纸", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            .alert("外观", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好") { error = nil }
             } message: { Text(error ?? "") }
             if loading { ProgressView("正在载入壁纸") }
@@ -240,6 +291,15 @@ struct AppearanceSettings: View {
                 .disabled(loading)
             }
         }
-
+        AppSection("外观方案") {
+            Button("保存当前外观") {
+                do { try appearance.savePreset(); error = "已保存当前外观" }
+                catch { self.error = error.localizedDescription }
+            }
+            Button("恢复已存外观") {
+                do { try appearance.restorePreset() }
+                catch { self.error = error.localizedDescription }
+            }
+        }
     }
 }

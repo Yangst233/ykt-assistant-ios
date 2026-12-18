@@ -44,9 +44,19 @@ struct ClassroomDetailView: View {
                         }
                     }
                 }
-                AppSection("当前课堂") {
+                ClassroomInteractionRows(quiz: model.quiz, danmu: model.danmu, model: model)
+                Section {
+                    if model.connection.hasPrefix("连接中断") {
+                        Text(model.connection).font(.footnote).appTextStyle(.detail, fallback: .secondary)
+                    }
+                    ClassroomMetadata(info: info, report: report, attendance: attendance,
+                                      refresh: { refresh += 1 }, refreshDisabled: checking)
+                    if model.connection != "课堂已连接" && !model.isLessonFinished {
+                        Button("重新连接") { model.connect() }
+                    }
+                } header: {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(classroomName).font(.headline).appTextStyle(.contentTitle)
+                        Text("课堂信息").appTextStyle(.smallTitle)
                         Spacer(minLength: 8)
                         Text(connectionLabel)
                             .font(.caption.weight(.medium))
@@ -55,22 +65,6 @@ struct ClassroomDetailView: View {
                             .background(connectionBackground, in: Capsule())
                     }
                     .accessibilityElement(children: .combine)
-                    if model.connection.hasPrefix("连接中断") {
-                        Text(model.connection).font(.footnote).appTextStyle(.detail, fallback: .secondary)
-                    }
-                    ClassroomMetadata(info: info, report: report, attendance: attendance,
-                                      refresh: { refresh += 1 }, refreshDisabled: checking)
-                    NavigationLink { ClassroomQuestionsView(model: model.quiz) } label: {
-                        NavigationRowLabel { Text("课堂题目") }
-                    }
-                    .glassNavigationInteraction()
-                    NavigationLink { ClassroomDanmuView(model: model, danmu: model.danmu) } label: {
-                        NavigationRowLabel { Text("课堂弹幕") }
-                    }
-                    .glassNavigationInteraction()
-                    if model.connection != "课堂已连接" && !model.isLessonFinished {
-                        Button("重新连接") { model.connect() }
-                    }
                 }
                 ClassroomPPTList(report: report) { id, title in
                     model.openClassroomPPT(id: id, title: title, lessonID: route.id)
@@ -138,6 +132,48 @@ struct ClassroomDetailView: View {
             report = data
         } catch {
             if !Task.isCancelled { attendanceFailed = true }
+        }
+    }
+}
+
+private struct ClassroomInteractionRows: View {
+    @ObservedObject var quiz: QuizModel
+    @ObservedObject var danmu: ClassroomDanmu
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        AppSection("课堂互动") {
+            NavigationLink { ClassroomQuestionsView(model: quiz) } label: {
+                NavigationRowLabel {
+                    Label("课堂题目", systemImage: "questionmark.circle")
+                    Spacer()
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let pending = quiz.questions.filter { !$0.submitted && ($0.deadline.map { $0 > ContinuousClock().now } ?? true) }.count
+                        if pending > 0 && !quiz.finished {
+                            Text("\(pending) 待作答").font(.caption.bold()).foregroundStyle(Color.accentColor)
+                        } else { Text("\(quiz.questions.count)").foregroundStyle(.secondary) }
+                    }
+                }
+            }.glassNavigationInteraction()
+            NavigationLink { ClassroomDanmuView(model: model, danmu: danmu) } label: {
+                NavigationRowLabel {
+                    Label("课堂弹幕", systemImage: "text.bubble")
+                    Spacer()
+                    Text("\(danmu.messages.count)").foregroundStyle(.secondary)
+                }
+            }.glassNavigationInteraction()
+            if let api = model.api, let lesson = model.lesson, !model.presentation.isEmpty, !model.isLessonFinished {
+                Button {
+                    let presentation = model.presentation
+                    model.run {
+                        var deck = try await api.liveDeck(presentation: presentation, lesson: lesson, page: Int(model.livePage))
+                        deck.openExercises = true
+                        try Task.checkCancellation()
+                        model.showLiveDeck(deck)
+                    }
+                } label: { NavigationRowLabel(showsArrowInNativeList: true) { Label("课件习题扫描", systemImage: "doc.text.magnifyingglass") } }
+                .glassNavigationInteraction()
+            }
         }
     }
 }
