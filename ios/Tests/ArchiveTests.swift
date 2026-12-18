@@ -2,6 +2,21 @@ import XCTest
 @testable import RainAssistant
 
 final class ArchiveTests: XCTestCase {
+    func testOldAnswerDecodesWithoutMetadata() throws {
+        let data = Data(#"{"id":"1","title":"课件","question":"题目","answer":"A","reason":"","answered":true,"date":0}"#.utf8)
+        let record = try JSONDecoder().decode(StoredAIAnswer.self, from: data)
+        XCTAssertEqual(record.answer, "A")
+        XCTAssertNil(record.options)
+    }
+
+    func testAnswerSummaryUsesQuestionOrderAndText() {
+        let question = ClassroomQuestion(id: "q", presentation: "p", eventTime: 1,
+            specification: ["problemType": 2, "options": [
+                ["key": "B", "value": "乙"], ["key": "A", "value": "甲"]
+            ]])
+        XCTAssertEqual(question.summary(QuizDraft(options: ["A", "B"])), "B  乙\nA  甲")
+    }
+
     func testPictureOnlySubmissionContainsOriginalAndThumbnailURL() throws {
         let url = "https://qn-scd1.yuketang.cn/sample.jpg"
         var question = ClassroomQuestion(id: "q", presentation: "p", eventTime: 100,

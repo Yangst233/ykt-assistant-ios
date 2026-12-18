@@ -18,7 +18,26 @@ struct ClassroomQuestionsView: View {
                     QuestionView(model: model, id: q.id)
                 } label: {
                     NavigationRowLabel {
-                        Label("题目 \(index + 1)", systemImage: q.submitted ? "checkmark.circle" : "questionmark.circle")
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("第 \(index + 1) 题 · \(q.kindLabel)").font(.headline)
+                                Spacer()
+                                if model.analyzingID == q.id { ProgressView() }
+                                else if let result = model.suggestions[q.id], result.round == q.round {
+                                    Image(systemName: "sparkles").foregroundStyle(Color.accentColor)
+                                        .accessibilityLabel("已分析")
+                                }
+                            }
+                            if !q.previewText.isEmpty { Text(q.previewText).lineLimit(2) }
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                let seconds = q.deadline.map { ContinuousClock().now.duration(to: $0).components.seconds }
+                                let ended = model.finished || (seconds ?? 1) <= 0
+                                let state = q.submitted ? "已提交" : q.sending ? "提交中" : ended ? "已结束" : "待作答"
+                                Text(state + (q.submitted || ended ? "" : seconds.map { " · 剩余 \($0) 秒" } ?? ""))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(q.submitted ? Color.green : ended ? Color.secondary : Color.accentColor)
+                            }
+                        }
                     }
                 }
                 .glassNavigationInteraction()
@@ -42,6 +61,7 @@ struct QuestionView: View {
     @State private var confirmRound: UUID?
     @Environment(\.scenePhase) private var scenePhase
     @State private var photos: [PhotosPickerItem] = []
+    @State private var showAnalysis = false
     @State private var photoProgress: String?
 
     var body: some View {
@@ -53,10 +73,10 @@ struct QuestionView: View {
                         if !text.isEmpty { Text(text).textSelection(.enabled) }
                         if !q.imageURLs.isEmpty { QuestionImage(model: model, q: q) }
                     }
-                    AppSection("答案") { answer(q) }
+                    AppSection(q.kindLabel + " · 我的答案") { answer(q) }
                         .disabled(q.sending || q.submitted)
-                    if (1...6).contains(q.type), !q.submitted {
-                        aiSection(q)
+                    if let suggestion = model.suggestions[id], suggestion.round == q.round {
+                        suggestionSection(q)
                     }
                 } else if model.loading.contains(id) {
                     ProgressView("正在载入题目")
@@ -82,10 +102,15 @@ struct QuestionView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let q = model.question(id), (1...6).contains(q.type), !q.submitted {
-                Button("确认答案") { confirmRound = q.round; confirmSubmit = true }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(q.sending || photoProgress != nil || !photos.isEmpty)
-                    .frame(maxWidth: .infinity).padding(8).background(.bar)
+                HStack(spacing: 12) {
+                    Button { showAnalysis = true } label: {
+                        Label(model.analyzingID == id ? "分析中" : "AI 分析", systemImage: "sparkles")
+                    }.buttonStyle(.bordered)
+                    Button("确认答案") { confirmRound = q.round; confirmSubmit = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(q.sending || photoProgress != nil || !photos.isEmpty)
+                }
+                .controlSize(.large).frame(maxWidth: .infinity).padding(8).background(.bar)
             }
         }
         .onChange(of: model.question(id)?.round, initial: true) { _, _ in
@@ -112,22 +137,43 @@ struct QuestionView: View {
             }
         }
         .onChange(of: photos) { _, selection in if selection.isEmpty { photoProgress = nil } }
-        .sheet(isPresented: $settings) { NavigationStack { AISettingsView() } }
+        .sheet(isPresented: $showAnalysis) {
+            NavigationStack {
+                MaterialList {
+                    if let q = model.question(id) {
+                        suggestionSection(q)
+                        aiSection(q)
+                    }
+                    Button("AI 服务设置") { settings = true }
+                }
+                .appNavigationTitle("AI 分析")
+                .toolbar { Button("完成") { showAnalysis = false } }
+                .sheet(isPresented: $settings) { NavigationStack { AISettingsView() } }
+                .alert("发送题目以获取 AI 建议", isPresented: $confirmAI) {
+                    Button("取消", role: .cancel) {}
+                    Button("发送并分析") {
+                        if let configuration, let confirmRound { model.analyze(id, round: confirmRound, config: configuration, image: useImage) }
+                    }
+                } message: {
+                    Text("题干和选项将发送到 \((try? configuration?.endpoint())?.host ?? "所配置的服务")。\(useImage ? "本次还会发送课件截图。" : "")")
+                }
+                .alert("用建议替换当前草稿？", isPresented: $confirmApply) {
+                    Button("取消", role: .cancel) {}
+                    Button("填入草稿") { if let suggestion = model.suggestions[id], suggestion.questionID == id { model.apply(suggestion); showAnalysis = false } }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .onChange(of: model.error) { _, value in if value != nil { showAnalysis = false } }
         .alert("提交课堂答案", isPresented: $confirmSubmit) {
             Button("取消", role: .cancel) {}
             Button("提交") { if let confirmRound { model.submit(id, round: confirmRound) } }
-        } message: { Text("当前题目超过时限时，将使用雨课堂的补交接口。") }
-        .alert("发送题目以获取 AI 建议", isPresented: $confirmAI) {
-            Button("取消", role: .cancel) {}
-            Button("发送并分析") {
-                if let configuration, let confirmRound { model.analyze(id, round: confirmRound, config: configuration, image: useImage) }
-            }
-        } message: {
-            Text("题干和选项将发送到 \((try? configuration?.endpoint())?.host ?? "所配置的服务")。\(useImage ? "本次还会发送课件截图。" : "")")
-        }
+        } message: { if let q = model.question(id) {
+            Text(q.summary(q.draft) + ((model.finished || q.deadline.map { ContinuousClock().now >= $0 } == true) ? "\n已超时，将尝试补交。" : ""))
+        } }
         .alert("用建议替换当前草稿？", isPresented: $confirmApply) {
             Button("取消", role: .cancel) {}
-            Button("填入草稿") { if let suggestion = model.suggestion, suggestion.questionID == id { model.apply(suggestion) } }
+            Button("填入草稿") { if let suggestion = model.suggestions[id], suggestion.questionID == id { model.apply(suggestion); showAnalysis = false } }
         }
         .alert("课堂题目", isPresented: Binding(get: { model.error != nil || localError != nil },
             set: { if !$0 { model.error = nil; localError = nil } })) {
@@ -160,6 +206,9 @@ struct QuestionView: View {
                     Label("\(key)  \(QuizAI.plain(choice.field("value")))",
                           systemImage: q.maximum > 1 ? (q.draft.options.contains(key) ? "checkmark.square.fill" : "square") : (q.draft.options.contains(key) ? "checkmark.circle.fill" : "circle"))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(q.draft.options.contains(key) ? Color.accentColor : Color.primary)
+                .accessibilityAddTraits(q.draft.options.contains(key) ? .isSelected : [])
                 .disabled(key.isEmpty)
             }
         } else if q.type == 4 {
@@ -203,8 +252,10 @@ struct QuestionView: View {
         AppSection("AI 分析") {
             if !q.imageURLs.isEmpty { Toggle("附带题目课件截图", isOn: $useImage).disabled(model.aiBusy) }
             if model.aiBusy {
-                ProgressView()
-                Button("取消分析") { model.cancelAnalysis() }
+                if model.analyzingID == id {
+                    ProgressView("正在分析本题")
+                    Button("取消分析") { model.cancelAnalysis() }
+                } else { Text("另一道题正在分析，请稍候") }
             } else {
                 Button("分析题目") {
                     do {
@@ -214,20 +265,23 @@ struct QuestionView: View {
                         configuration = config
                         confirmRound = q.round
                         confirmAI = true
-                    } catch { localError = error.localizedDescription }
+                    } catch { showAnalysis = false; localError = error.localizedDescription }
                 }.disabled(q.sending)
             }
         }
-        if let result = model.suggestion, result.questionID == id, result.round == q.round, result.signature == q.signature {
+    }
+
+    @ViewBuilder private func suggestionSection(_ q: ClassroomQuestion) -> some View {
+        if let result = model.suggestions[id], result.questionID == id, result.round == q.round, result.signature == q.signature {
             AppSection("AI 建议") {
                 if result.status == "answered" {
-                    if !result.draft.options.isEmpty { Text("建议选项：\(q.keys.filter(result.draft.options.contains).joined(separator: "、"))").font(.headline) }
+                    if !result.draft.options.isEmpty { Text("建议选项：\(q.summary(result.draft))").font(.headline) }
                     ForEach(Array(result.draft.blanks.enumerated()), id: \.offset) { index, text in
                         Text("第 \(index + 1) 空：\(text)")
                     }
                     if !result.draft.text.isEmpty { Text(result.draft.text).textSelection(.enabled) }
                     Text("模型自评：\(result.confidence.formatted(.percent.precision(.fractionLength(0))))")
-                    Button("填入草稿") { confirmApply = true }.disabled(q.sending)
+                    if !q.submitted { Button("填入草稿") { confirmApply = true }.disabled(q.sending) }
                 } else { Text("模型未给出可填入的答案") }
                 DisclosureGroup("查看解析") { Text(result.reason).textSelection(.enabled) }
             }
@@ -239,11 +293,21 @@ private struct QuestionImage: View {
     @ObservedObject var model: QuizModel
     let q: ClassroomQuestion
     @State private var image: UIImage?
+    @State private var enlarged = false
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit().accessibilityLabel("题目课件截图") }
+            if let image {
+                Button { enlarged = true } label: {
+                    Image(uiImage: image).resizable().scaledToFit().accessibilityLabel("放大题目截图")
+                }.fullScreenCover(isPresented: $enlarged) {
+                    NavigationStack {
+                        ScrollView([.horizontal, .vertical]) { Image(uiImage: image) }
+                            .toolbar { Button("关闭") { enlarged = false } }
+                    }
+                }
+            }
             else if failed { Text("题目图片加载失败").foregroundStyle(.secondary) }
             else { ProgressView("正在加载题目图片") }
         }

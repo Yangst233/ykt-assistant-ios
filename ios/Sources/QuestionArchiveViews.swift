@@ -167,6 +167,38 @@ private struct HistoricalQuestionDetail: View {
     }
 }
 
+extension ClassroomQuestion {
+    var kindLabel: String {
+        switch type {
+        case 1: return "单选题"
+        case 2: return "多选题"
+        case 3: return "投票"
+        case 4: return "填空题"
+        case 5: return "主观题"
+        case 6: return "判断题"
+        default: return "课堂题目"
+        }
+    }
+
+    var previewText: String { QuizAI.plain(specification?.field("body") ?? "") }
+
+    var optionLines: [String] {
+        choices.map { $0.field("key") + "  " + QuizAI.plain($0.field("value")) }
+    }
+
+    func summary(_ value: QuizDraft) -> String {
+        if isChoice {
+            return zip(choices, optionLines).compactMap { choice, line in
+                value.options.contains(choice.field("key")) ? line : nil
+            }.joined(separator: "\n")
+        }
+        if type == 4 {
+            return value.blanks.enumerated().map { "第 \($0.offset + 1) 空：\($0.element)" }.joined(separator: "\n")
+        }
+        return value.text + (value.pictures.isEmpty ? "" : "\n附图 \(value.pictures.count) 张")
+    }
+}
+
 struct StoredAIAnswer: Codable, Identifiable {
     let id: String
     let title: String
@@ -176,6 +208,21 @@ struct StoredAIAnswer: Codable, Identifiable {
     let answered: Bool
     let date: Date
 
+    var options: [String]?
+    var kind: String?
+    var model: String?
+    var confidence: Double?
+
+    static func record(_ item: ArchivedQuestion, _ result: QuizSuggestion, _ model: String) -> Self {
+        let q = item.question
+        return Self(id: item.id, title: item.title, question: q.previewText,
+                    answer: q.summary(result.draft), reason: result.reason,
+                    answered: result.status == "answered", date: Date(),
+                    options: q.optionLines, kind: q.kindLabel, model: model, confidence: result.confidence)
+    }
+
+    var source: String { title.components(separatedBy: " · ").first ?? title }
+
     static func read(account: String) -> [Self] {
         guard let data = OfflineStorage.read("answers.json", account: account)?["records"] as? String,
               let bytes = Data(base64Encoded: data) else { return [] }
@@ -184,8 +231,14 @@ struct StoredAIAnswer: Codable, Identifiable {
 
     @MainActor func save(account: String) throws {
         var records = Self.read(account: account)
-        records.removeAll { $0.id == id }
+        let identity = id.split(separator: ":", maxSplits: 1).last
+        records.removeAll { $0.id == id || ($0.id.split(separator: ":", maxSplits: 1).last == identity &&
+            $0.question == question && $0.options == options) }
         records.insert(self, at: 0)
+        try Self.write(records, account: account)
+    }
+
+    @MainActor static func write(_ records: [Self], account: String) throws {
         let bytes = try JSONEncoder().encode(records)
         try OfflineStorage.write(["records": bytes.base64EncodedString()], name: "answers.json", account: account)
     }
@@ -198,6 +251,9 @@ struct BatchAnalysisView: View {
     let questions: [ArchivedQuestion]
     @State private var selection: Set<String> = []
     @State private var failures: [String: String] = [:]
+    @State private var results: [String: StoredAIAnswer] = [:]
+    @State private var active: String?
+    @State private var settings = false
     @State private var completed = 0
     @State private var total = 0
     @State private var work: [ArchivedQuestion] = []
@@ -216,9 +272,14 @@ struct BatchAnalysisView: View {
                 Toggle("附带题目的课件截图", isOn: $includeImages).disabled(runID != nil)
                 if let error { Text(error).foregroundStyle(.secondary) }
                 if total > 0 { ProgressView("已处理 \(completed) / \(total) 题", value: Double(completed), total: Double(total)) }
+                if total > 0 {
+                    Text("有建议 \(results.values.filter { $0.answered }.count) · 待核对 \(results.values.filter { !$0.answered }.count) · 失败 \(failures.count)")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if runID != nil {
                     Button("取消分析") { runID = nil }
                 } else {
+                    Button("AI 服务设置") { settings = true }
                     Button("开始分析（\(selection.count) 题）") {
                         prepare(eligible.filter { selection.contains($0.id) })
                     }
@@ -231,32 +292,63 @@ struct BatchAnalysisView: View {
                     AIAnswerLibrary(account: account)
                 } label: { NavigationRowLabel { Text("查看 AI 答案库") } }
                 .glassNavigationInteraction()
+                .disabled(runID != nil)
             }
             AppSection("选择题目") {
-                Button("全选") { selection = Set(eligible.map(\.id)) }
-                Button("取消全选") { selection.removeAll() }
+                Button(selection.count == eligible.count ? "取消全选" : "全选") {
+                    selection = selection.count == eligible.count ? [] : Set(eligible.map(\.id))
+                }
+                .disabled(runID != nil)
+                if eligible.isEmpty { Text("暂无支持分析的题目") }
                 ForEach(eligible) { item in
-                    Toggle(isOn: Binding(get: { selection.contains(item.id) }, set: {
-                        if $0 { selection.insert(item.id) } else { selection.remove(item.id) }
-                    })) {
+                    HStack {
+                        Button {
+                            if selection.remove(item.id) == nil { selection.insert(item.id) }
+                        } label: {
+                            Image(systemName: selection.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("选择" + item.title)
+                        .accessibilityAddTraits(selection.contains(item.id) ? .isSelected : [])
+                        .disabled(runID != nil)
                         VStack(alignment: .leading) {
-                            Text(item.title)
-                            Text(QuizAI.plain(item.question.specification?.field("body") ?? "")).lineLimit(2)
+                            Text(item.title).font(.subheadline.weight(.semibold))
+                            Text(item.question.previewText).lineLimit(2)
+                            if active == item.id { ProgressView("分析中") }
+                            else if let entry = results[item.id] {
+                                Text(entry.answered ? "建议 · " + entry.answer : "待核对")
+                                    .font(.subheadline).foregroundStyle(Color.accentColor).lineLimit(2)
+                            }
+                            DisclosureGroup("题目与解析") {
+                                Text(item.question.previewText).textSelection(.enabled)
+                                Text(item.question.optionLines.joined(separator: "\n"))
+                                if let result = results[item.id] {
+                                    Text(result.answer).bold()
+                                    Text(result.reason).textSelection(.enabled)
+                                }
+                            }.font(.footnote)
                             if let failure = failures[item.id] { Text(failure).font(.footnote).foregroundStyle(.secondary) }
                         }
                     }
                 }
             }
-            .disabled(runID != nil)
         }
+        .sheet(isPresented: $settings) { NavigationStack { AISettingsView() } }
+        .onDisappear { runID = nil; active = nil }
         .wallpaperSurface()
         .appNavigationTitle("批量 AI 分析")
         .alert("发送选中的题目？", isPresented: $confirm) {
             Button("取消", role: .cancel) {}
-            Button("发送并分析") { runID = UUID() }
+            Button("发送并分析") {
+                results = [:]
+                failures = [:]
+                runID = UUID()
+            }
         } message: {
             Text("将向 \((try? configuration?.endpoint())?.host ?? "所配置的服务") 发送 \(work.count) 道题的题干和选项。\(includeImages ? "有题图的题目会附带课件截图。" : "")")
         }
+        .onChange(of: runID) { _, value in if value == nil { active = nil } }
         .task(id: runID) {
             guard let id = runID, let configuration else { return }
             await analyze(id, configuration: configuration)
@@ -281,19 +373,16 @@ struct BatchAnalysisView: View {
         let images = includeImages
         for item in work {
             guard runID == id, !Task.isCancelled else { return }
+            active = item.id
             let q = item.question
             do {
                 let image = images && !q.imageURLs.isEmpty ? try await api.slideImage(q.imageURLs) : nil
                 let result = try await QuizAI.analyze(q, configuration: configuration, image: image)
                 try Task.checkCancellation()
                 guard runID == id else { return }
-                let draft = result.draft
-                let answer = [q.keys.filter(draft.options.contains).joined(separator: "、"),
-                              draft.blanks.joined(separator: " / "), draft.text]
-                    .filter { !$0.isEmpty }.joined(separator: "\n")
-                try StoredAIAnswer(id: item.id, title: item.title, question: QuizAI.plain(q.specification?.field("body") ?? ""),
-                                   answer: answer, reason: result.reason, answered: result.status == "answered",
-                                   date: Date()).save(account: account)
+                let entry = StoredAIAnswer.record(item, result, configuration.model)
+                try entry.save(account: account)
+                results[item.id] = entry
                 failures[item.id] = nil
             } catch {
                 guard runID == id, !Task.isCancelled else { return }
@@ -308,29 +397,125 @@ struct BatchAnalysisView: View {
 struct AIAnswerLibrary: View {
     let account: String?
     @State private var search = ""
-    @State private var onlyMissing = false
+    @State private var filter = 0
+    @State private var source = ""
     @State private var answers: [StoredAIAnswer] = []
+    @State private var pending: StoredAIAnswer?
+    @State private var error: String?
+
+    private var matches: [StoredAIAnswer] {
+        answers.filter { entry in
+            let fields = [entry.title, entry.question, entry.answer, entry.reason] + (entry.options ?? [])
+            return (filter == 0 || entry.answered == (filter == 1)) &&
+                (source.isEmpty || source == entry.source) &&
+                (search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) })
+        }
+    }
 
     var body: some View {
         MaterialList {
-            Toggle("仅显示无答案", isOn: $onlyMissing)
-            if answers.isEmpty { ContentUnavailableView("暂无分析记录", systemImage: "tray") }
-            ForEach(answers.filter {
-                (!onlyMissing || !$0.answered) &&
-                (search.isEmpty || [$0.title, $0.question, $0.answer].contains { $0.localizedCaseInsensitiveContains(search) })
-            }) { entry in
-                AppSection(entry.title) {
-                    if !entry.question.isEmpty { Text(entry.question).textSelection(.enabled) }
-                    Text(entry.answered ? entry.answer : "模型未给出答案").textSelection(.enabled)
-                    if !entry.reason.isEmpty { Text(entry.reason).foregroundStyle(.secondary).textSelection(.enabled) }
-                    Text(entry.date.formatted()).font(.footnote).foregroundStyle(.secondary)
+            if answers.isEmpty {
+                ContentUnavailableView("暂无分析记录", systemImage: "tray",
+                    description: Text("单题和批量分析结果会自动保存在本机。"))
+            } else {
+                AppSection("筛选") {
+                    Picker("分析状态", selection: $filter) {
+                        Text("全部").tag(0)
+                        Text("有建议").tag(1)
+                        Text("待核对").tag(2)
+                    }.pickerStyle(.segmented)
+                    Menu {
+                        Picker("来源", selection: $source) {
+                            Text("全部来源").tag("")
+                            ForEach(Set(answers.map(\.source)).sorted(), id: \.self) { Text($0).tag($0) }
+                        }
+                    } label: {
+                        HStack {
+                            Text("来源").foregroundStyle(.primary)
+                            Spacer()
+                            Text(source.isEmpty ? "全部来源" : source).lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                        }.contentShape(Rectangle())
+                    }
+                }
+                let rows = matches
+                if rows.isEmpty {
+                    ContentUnavailableView("没有匹配的记录", systemImage: "magnifyingglass")
+                    Button("清除筛选") { search = ""; source = ""; filter = 0 }
+                }
+                ForEach(rows) { entry in
+                    NavigationLink {
+                        AnswerDetail(entry: entry)
+                    } label: {
+                        NavigationRowLabel {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(entry.title).font(.footnote).foregroundStyle(.secondary)
+                                Text(entry.question.isEmpty ? entry.kind ?? "查看记录" : entry.question)
+                                    .font(.body.weight(.medium)).lineLimit(2)
+                                Text(entry.answered ? "建议 · " + entry.answer : "待核对")
+                                    .font(.subheadline).lineLimit(2).foregroundStyle(Color.accentColor)
+                                Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .glassNavigationInteraction()
+                    .contextMenu {
+                        Button("删除记录", role: .destructive) { pending = entry }
+                    }
                 }
             }
         }
         .wallpaperSurface()
         .appNavigationTitle("AI 答案库")
-        .searchable(text: $search, prompt: "搜索题目或答案")
+        .searchable(text: $search, prompt: "搜索题目、选项、答案或解析")
         .onAppear { answers = account.map(StoredAIAnswer.read(account:)) ?? [] }
-        .onChange(of: account) { _, value in answers = value.map(StoredAIAnswer.read(account:)) ?? [] }
+        .onChange(of: account) { _, value in
+            pending = nil; source = ""; search = ""; filter = 0
+            answers = value.map(StoredAIAnswer.read(account:)) ?? []
+        }
+        .alert("删除这条分析记录？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { entry in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                guard let account else { return }
+                do {
+                    let records = StoredAIAnswer.read(account: account).filter { $0.id != entry.id || $0.date != entry.date }
+                    try StoredAIAnswer.write(records, account: account)
+                    answers = records
+                } catch { self.error = error.localizedDescription }
+            }
+        }
+        .alert("删除失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("好") {}
+        } message: { Text(error ?? "") }
+    }
+}
+
+private struct AnswerDetail: View {
+    let entry: StoredAIAnswer
+    var body: some View {
+        MaterialList {
+            AppSection(entry.kind ?? "题目") {
+                Text(entry.title).font(.footnote).foregroundStyle(.secondary)
+                if !entry.question.isEmpty { Text(entry.question).textSelection(.enabled) }
+                if let options = entry.options, !options.isEmpty {
+                    Text(options.joined(separator: "\n\n")).textSelection(.enabled)
+                }
+            }
+            AppSection("AI 建议") {
+                Text(entry.answered ? entry.answer : "模型未给出答案，请核对原题").font(.headline).textSelection(.enabled)
+                if let score = entry.confidence {
+                    Text("模型自评 \(score.formatted(.percent.precision(.fractionLength(0))))").font(.footnote)
+                }
+            }
+            if !entry.reason.isEmpty {
+                AppSection("解析") { Text(entry.reason).textSelection(.enabled) }
+            }
+            AppSection("分析信息") {
+                if let model = entry.model { Text(model) }
+                Text(entry.date.formatted()).foregroundStyle(.secondary)
+            }
+        }
+        .wallpaperSurface()
+        .appNavigationTitle("分析详情")
     }
 }

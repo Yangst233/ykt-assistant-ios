@@ -78,7 +78,8 @@ final class QuizModel: ObservableObject {
     @Published var error: String?
     @Published private(set) var loading: Set<String> = []
     @Published private(set) var aiBusy = false
-    @Published private(set) var suggestion: QuizSuggestion?
+    @Published private(set) var suggestions: [String: QuizSuggestion] = [:]
+    @Published private(set) var analyzingID: String?
     private var api: RainAPI?
     private var lesson: Lesson?
     private var tasks: [String: Task<Void, Never>] = [:]
@@ -100,7 +101,8 @@ final class QuizModel: ObservableObject {
         finished = false
         activeID = ""
         error = nil
-        suggestion = nil
+        suggestions.removeAll()
+        analyzingID = nil
         aiBusy = false
     }
 
@@ -237,17 +239,25 @@ final class QuizModel: ObservableObject {
     func analyze(_ id: String, round: UUID, config: AIConfiguration, image: Bool) {
         guard let api, let q = question(id), q.round == round, !q.sending, !q.submitted, tasks["ai"] == nil else { return }
         let scope = epoch
-        suggestion = nil
+        analyzingID = id
         aiBusy = true
         tasks["ai"] = Task {
-            defer { if epoch == scope { tasks["ai"] = nil; aiBusy = false } }
+            defer { if epoch == scope { tasks["ai"] = nil; analyzingID = nil; aiBusy = false } }
             do {
                 let photo = image ? try await api.slideImage(q.imageURLs) : nil
                 let result = try await QuizAI.analyze(q, configuration: config, image: photo)
                 try Task.checkCancellation()
                 guard let current = question(id), current.round == q.round, current.signature == q.signature,
                       !current.submitted, !current.sending else { throw RainError.invalid("题目已变化，请重新分析") }
-                suggestion = result
+                suggestions[id] = result
+                if let lesson, let index = questions.firstIndex(where: { $0.id == id }) {
+                    let item = ArchivedQuestion(id: "live:\(lesson.id):\(q.presentation):\(id)",
+                        title: "课堂 \(lesson.id) · 题目 \(index + 1)", question: q)
+                    do {
+                        try StoredAIAnswer.record(item, result, config.model)
+                            .save(account: api.service.rawValue + ":" + api.userID)
+                    } catch { self.error = "建议已生成，保存失败：" + error.localizedDescription }
+                }
             } catch { if epoch == scope && !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
