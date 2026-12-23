@@ -471,13 +471,15 @@ struct Home: View {
     private var pptSettings: some View {
         MaterialForm {
             DownloadOptions()
-            Toggle("自动保存课件至课件库", isOn: $automaticallySaveCourseware)
-            Toggle("缓存 PPT", isOn: $appearance.cachePPT)
-            if appearance.cachePPT {
-                SettingsPickerRow("预加载 PPT", value: appearance.pptPreload.title, selection: $appearance.pptPreload) {
-                    ForEach(PPTPreload.allCases) { option in Text(option.title).tag(option) }
+            AppSection("播放与缓存") {
+                Toggle("自动保存课件至课件库", isOn: $automaticallySaveCourseware)
+                Toggle("缓存 PPT", isOn: $appearance.cachePPT)
+                if appearance.cachePPT {
+                    SettingsPickerRow("预加载 PPT", value: appearance.pptPreload.title, selection: $appearance.pptPreload) {
+                        ForEach(PPTPreload.allCases) { option in Text(option.title).tag(option) }
+                    }
+                    .ownsGlassRowLayout()
                 }
-                .ownsGlassRowLayout()
             }
         }
         .wallpaperSurface()

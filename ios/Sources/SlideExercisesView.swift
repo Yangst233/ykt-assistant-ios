@@ -70,6 +70,7 @@ struct SlideExercisesView: View {
     @State private var filter = 0
     @State private var saved: [String: StoredAIAnswer] = [:]
     @State private var drafts: [String: StoredAIAnswer] = [:]
+    @State private var retained: Set<String> = []
     @State private var pending: ArchivedQuestion?
     @State private var analyzing: String?
     @State private var worker: Task<Void, Never>?
@@ -111,6 +112,7 @@ struct SlideExercisesView: View {
                 let suggestion = try await QuizAI.analyze(item.question, configuration: config, image: data, account: account)
                 try Task.checkCancellation()
                 let result = StoredAIAnswer.record(item, suggestion, config.model)
+                retained.insert(item.id)
                 drafts[item.id] = result
                 if AIPreferences.current.saveAnswer { save(result) }
             } catch {
@@ -123,6 +125,7 @@ struct SlideExercisesView: View {
         let all = items
         let visible = all.filter { item in
             let q = archive(item)
+            if retained.contains(q.id) { return true }
             if filter == 1 { return answer(q)?.answered != true }
             if filter == 2 { return answer(q) != nil && drafts[q.id] == nil }
             return true
@@ -177,6 +180,7 @@ struct SlideExercisesView: View {
             ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
             ToolbarItem(placement: .primaryAction) { Button("AI 设置", systemImage: "slider.horizontal.3") { settings = true } }
         }
+        .onChange(of: filter) { _, _ in retained.removeAll() }
         .onAppear { refresh() }
         .onDisappear { worker?.cancel() }
         .sheet(isPresented: $settings) { NavigationStack { AISettingsView() } }

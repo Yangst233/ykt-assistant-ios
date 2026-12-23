@@ -37,6 +37,22 @@ final class ArchiveTests: XCTestCase {
         XCTAssertEqual(archived.question.keys, ["A"])
         XCTAssertEqual(archived.question.imageURLs, ["cover"])
         XCTAssertEqual(archived.title, "课程 · 课件 · 第 1 页")
+        let account = UUID().uuidString
+        let folder = try OfflineStorage.directory(account)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let q = archived.question
+        let suggestion = QuizSuggestion(questionID: q.id, round: q.round, signature: q.signature,
+                                        status: "answered", reason: "解析", confidence: 0.9,
+                                        draft: QuizDraft(options: ["A"]))
+        let entry = StoredAIAnswer.record(archived, suggestion, "test")
+        try entry.save(account: account)
+        try entry.save(account: account)
+        let records = StoredAIAnswer.read(account: account)
+        XCTAssertEqual(records.count, 1)
+        let saved = try XCTUnwrap(records.first)
+        XCTAssertTrue(CourseItem.belongs(saved.id, to: ["L"]))
+        XCTAssertEqual(saved.answer, "A  选项")
+        XCTAssertEqual(saved.reason, "解析")
     }
 
     @MainActor func testReadingPosition() {
