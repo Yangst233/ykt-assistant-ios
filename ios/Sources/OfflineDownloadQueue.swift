@@ -3,7 +3,7 @@ import SwiftUI
 @MainActor
 final class OfflineDownloadQueue: ObservableObject {
     enum Status: Equatable {
-        case queued, downloading, cancelling, saved, cancelled, failed(String)
+        case queued, downloading, pausing, paused, cancelling, saved, cancelled, failed(String)
     }
 
     struct Entry: Identifiable {
@@ -11,7 +11,7 @@ final class OfflineDownloadQueue: ObservableObject {
         let account: String
         let title: String
         let total: Int
-        var page = 0
+        var progress = TransferProgress()
         var status: Status = .queued
     }
 
@@ -19,6 +19,7 @@ final class OfflineDownloadQueue: ObservableObject {
         let deck: Deck
         let api: RainAPI
         let sourceKey: String
+        let transfer = PageDownloads()
     }
 
     @Published private(set) var entries: [Entry] = []
@@ -36,7 +37,7 @@ final class OfflineDownloadQueue: ObservableObject {
         let sourceKey = deck.offlineSourceKey
         let alreadyQueued = entries.contains { entry in
             guard entry.account == account, requests[entry.id]?.sourceKey == sourceKey else { return false }
-            return automatic || entry.status == .queued || entry.status == .downloading || entry.status == .cancelling
+            return automatic || entry.status == .queued || entry.status == .downloading || entry.status == .cancelling || entry.status == .paused || entry.status == .pausing
         }
         guard !alreadyQueued else { return "此课件已在下载列表中" }
         if automatic, let directory = try? OfflineStorage.directory(account),
@@ -50,10 +51,16 @@ final class OfflineDownloadQueue: ObservableObject {
         return "已加入下载列表，可继续阅读课件"
     }
 
+    func pause(_ id: UUID) {
+        guard let index = index(for: id), entries[index].status == .downloading else { return }
+        entries[index].status = .pausing
+        worker?.cancel()
+    }
+
     func cancel(_ id: UUID) {
         guard let index = index(for: id) else { return }
         switch entries[index].status {
-        case .queued:
+        case .queued, .paused:
             entries[index].status = .cancelled
         case .downloading:
             entries[index].status = .cancelling
@@ -65,9 +72,8 @@ final class OfflineDownloadQueue: ObservableObject {
     func retry(_ id: UUID) {
         guard let index = index(for: id), requests[id] != nil else { return }
         switch entries[index].status {
-        case .failed, .cancelled:
+        case .failed, .cancelled, .paused:
             entries[index].status = .queued
-            entries[index].page = 0
             startNext()
         default: break
         }
@@ -90,22 +96,22 @@ final class OfflineDownloadQueue: ObservableObject {
               let request = requests[next.id], let nextIndex = index(for: next.id) else { return }
         let id = next.id
         active = id
-        entries[nextIndex].page = 1
         entries[nextIndex].status = .downloading
         worker = Task {
             let status: Status
             do {
                 let directory = try OfflineStorage.directory(next.account)
-                try await OfflineStorage.download(request.deck, api: request.api, into: directory, id: id) { page in
+                try await OfflineStorage.download(request.deck, api: request.api, into: directory, id: id, transfer: request.transfer) { progress in
                     if let index = self.index(for: id), self.entries[index].status == .downloading {
-                        self.entries[index].page = page
+                        self.entries[index].progress = progress
                     }
                 }
                 status = .saved
                 libraryRevision += 1
                 requests[id] = nil
             } catch {
-                status = Task.isCancelled ? .cancelled : .failed(error.localizedDescription)
+                if let index = index(for: id), entries[index].status == .pausing { status = .paused }
+                else { status = Task.isCancelled ? .cancelled : .failed(error.localizedDescription) }
             }
             if let index = index(for: id) { entries[index].status = status }
             worker = nil

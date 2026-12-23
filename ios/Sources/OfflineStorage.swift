@@ -58,20 +58,9 @@ enum OfflineStorage {
     }
 
     static func download(_ deck: Deck, api: RainAPI, into directory: URL, id: UUID = UUID(),
-                         progress: @escaping @MainActor (Int) -> Void) async throws {
-        guard !deck.slides.isEmpty else { throw RainError.invalid("课件没有页面") }
-        let temporary = directory.appendingPathComponent(".partial-" + id.uuidString)
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        var bytes = 0
-        for index in deck.slides.indices {
-            try Task.checkCancellation()
-            await progress(index + 1)
-            let data = try await deck.pageData(index, api: api)
-            guard UIImage(data: data) != nil else { throw RainError.invalid("课件图片") }
-            try data.write(to: temporary.appendingPathComponent("\(index).image"), options: .completeFileProtection)
-            bytes += data.count
-        }
+                         transfer: PageDownloads, progress: @escaping @MainActor (TransferProgress) -> Void) async throws {
+        let temporary = transfer.folder
+        let bytes = try await transfer.download(deck, api: api, report: progress)
         let record = SavedDeck(id: id, title: deck.title, count: deck.slides.count, bytes: bytes, date: Date(),
                                sourceKey: deck.offlineSourceKey)
         try JSONEncoder().encode(record).write(to: temporary.appendingPathComponent("deck.json"), options: .completeFileProtection)

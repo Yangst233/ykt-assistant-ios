@@ -78,7 +78,7 @@ struct ClassroomDetailView: View {
         .wallpaperSurface()
         .appNavigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: AttendanceRequest(lessonID: model.lesson?.id, refresh: refresh)) {
+        .task(id: AttendanceRequest(lessonID: model.lesson?.id, entry: model.classroomEntry, refresh: refresh)) {
             guard model.lesson?.id == route.id, let api = model.api else { return }
             await loadAttendance(api)
         }
@@ -124,13 +124,14 @@ struct ClassroomDetailView: View {
 
     private struct AttendanceRequest: Equatable {
         let lessonID: String?
+        let entry: UUID
         let refresh: Int
     }
 
     private func loadAttendance(_ api: RainAPI) async {
         checking = true
+        defer { if !Task.isCancelled { checking = false } }
         attendanceFailed = false
-        defer { checking = false }
         do {
             let data = try await api.classroomReport(.detail, lessonID: route.id)
             try Task.checkCancellation()

@@ -57,15 +57,75 @@ final class RainTests: XCTestCase {
         } catch RainError.business(50070, _) {}
     }
 
+    @MainActor func testFreshDynamicScanNeverReusesSavedLesson() {
+        let now = Date()
+        let saved = Lesson(id: "123", bearer: "test", token: "test", created: now)
+        let direct = RainAPI.LessonEntry(id: "123", qr: nil)
+        XCTAssertTrue(direct.canReuse(saved, now: now))
+        XCTAssertFalse(direct.canReuse(saved, now: now.addingTimeInterval(86400)))
+        XCTAssertFalse(RainAPI.LessonEntry(id: "123", qr: "new scan").canReuse(saved, now: now))
+        XCTAssertFalse(RainAPI.LessonEntry(id: "456", qr: nil).canReuse(saved, now: now))
+    }
+
+    @MainActor func testDynamicQRUsesOriginalURLAndTicket() async throws {
+        let api = client()
+        let raw = "https://changjiang.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?lessonId=1&sig=a%2Fb%3D"
+        var paths = [String]()
+        MockHTTP.respond = { request in
+            let path = try XCTUnwrap(request.url?.path)
+            paths.append(path)
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body: JSON
+            if let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                body = try XCTUnwrap(JSONSerialization.jsonObject(with: stream) as? JSON)
+            } else {
+                body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? JSON)
+            }
+            switch path {
+            case "/api/v3/app/scan":
+                XCTAssertEqual(body["url"] as? String, raw)
+                return (200, [:], Data(#"{"code":0,"data":{"value":"123"}}"#.utf8))
+            case "/api/v3/app/qr-code/verify":
+                XCTAssertEqual(body["qrContent"] as? String, raw)
+                XCTAssertGreaterThan(try XCTUnwrap(body["qrTime"] as? Int64), 1_000_000_000_000)
+                return (200, [:], Data(#"{"code":0,"data":{"ticket":"proof"}}"#.utf8))
+            default:
+                XCTAssertEqual(body["source"] as? Int, 91)
+                XCTAssertEqual(body["ticket"] as? String, "proof")
+                XCTAssertEqual(body["lessonId"] as? String, "123")
+                return (200, ["set-auth": "Bearer local"], Data(#"{"code":0,"data":{"lessonToken":"token"}}"#.utf8))
+            }
+        }
+        defer { MockHTTP.respond = nil }
+        let entry = try await api.lessonEntry(raw)
+        _ = try await api.checkIn(entry.id, qr: entry.qr)
+        XCTAssertEqual(paths, ["/api/v3/app/scan", "/api/v3/app/qr-code/verify", "/api/v3/lesson/checkin"])
+    }
+
+    @MainActor func testExpiredQRStopsBeforeCheckIn() async throws {
+        let api = client()
+        MockHTTP.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v3/app/qr-code/verify")
+            return (200, [:], Data(#"{"code":51203}"#.utf8))
+        }
+        defer { MockHTTP.respond = nil }
+        do {
+            _ = try await api.checkIn("123", qr: "expired")
+            XCTFail("Expected expiry")
+        } catch RainError.business(51203, _) {}
+    }
+
     @MainActor func testScanRejectsCrossServiceAndDuplicateID() async throws {
         let api = client()
-        let id = try await api.lessonID("https://changjiang.yuketang.cn/v/lesson/?lesson_id=123")
+        let id = try await api.lessonEntry("https://changjiang.yuketang.cn/v/lesson/?lesson_id=123").id
         XCTAssertEqual(id, "123")
         for input in [
             "https://pro.yuketang.cn/v/lesson/?lesson_id=123",
             "https://changjiang.yuketang.cn/v/lesson/?lesson_id=123&lessonId=456"
         ] {
-            do { _ = try await api.lessonID(input); XCTFail("Expected invalid QR") }
+            do { _ = try await api.lessonEntry(input); XCTFail("Expected invalid QR") }
             catch RainError.invalid(_) {}
         }
     }

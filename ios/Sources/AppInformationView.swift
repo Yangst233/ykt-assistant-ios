@@ -12,6 +12,11 @@ struct AppInformationView: View {
                     Link("查看原项目 GitHub 仓库", destination: URL(string: "https://github.com/FirmPluvia/ykt_assistant")!)
                     Link("查看移植授权（Issue #1）", destination: URL(string: "https://github.com/FirmPluvia/ykt_assistant/issues/1")!)
                 }
+                AppSection("课程助手 · course_helper") {
+                    Text("动态二维码签到功能参考 · GNU GPL v3.0")
+                    Link("查看 GitHub 仓库", destination: URL(string: "https://github.com/AneryCoft/course_helper")!)
+                    Link("查看许可证原文", destination: URL(string: "https://github.com/AneryCoft/course_helper/blob/v1.2.8/LICENSE")!)
+                }
                 AppSection("RainClassroomAssistant") {
                     Text("弹幕功能参考 · MIT License")
                     NavigationLink {

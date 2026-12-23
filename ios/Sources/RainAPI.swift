@@ -80,6 +80,7 @@ final class RainAPI {
         configuration.timeoutIntervalForRequest = 65
         session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         let images = URLSessionConfiguration.ephemeral
+        images.httpMaximumConnectionsPerHost = 10
         images.httpShouldSetCookies = false
         images.httpCookieStorage = nil
         images.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 0)
@@ -169,9 +170,18 @@ final class RainAPI {
         id.range(of: "^[0-9]{1,20}$", options: .regularExpression) != nil && id.contains { $0 != "0" }
     }
 
-    func lessonID(_ input: String) async throws -> String {
+    struct LessonEntry {
+        let id: String
+        let qr: String?
+
+        func canReuse(_ lesson: Lesson, now: Date = Date()) -> Bool {
+            qr == nil && id == lesson.id && now.timeIntervalSince(lesson.created) < 24 * 3600
+        }
+    }
+
+    func lessonEntry(_ input: String) async throws -> LessonEntry {
         let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if Self.validLesson(raw) { return raw }
+        if Self.validLesson(raw) { return LessonEntry(id: raw, qr: nil) }
         guard raw.utf8.count <= 8192, !raw.unicodeScalars.contains(where: { $0.value < 32 }),
               let url = URLComponents(string: raw), url.scheme == "https", url.host == service.host,
               url.user == nil, url.password == nil, url.port == nil || url.port == 443,
@@ -184,7 +194,7 @@ final class RainAPI {
                 guard ids.count == 1, let id = ids.first?.value, Self.validLesson(id) else {
                     throw RainError.invalid("课堂 ID")
                 }
-                return id
+                return LessonEntry(id: id, qr: nil)
             }
             guard ["/v/lesson/", "/m/v2/lesson/", "/lesson/"].contains(where: { url.path.hasPrefix($0) }) else {
                 throw RainError.invalid("课堂二维码")
@@ -192,12 +202,26 @@ final class RainAPI {
         }
         let id = try await request("/api/v3/app/scan", body: ["url": raw]).0.object("data").field("value")
         guard Self.validLesson(id) else { throw RainError.invalid("课堂 ID") }
-        return id
+        let dynamicPath = "/api/v3/lesson/check-in/dynamic-qr-code"
+        let dynamic = url.path == dynamicPath || url.path == dynamicPath + "/"
+        return LessonEntry(id: id, qr: dynamic ? raw : nil)
     }
 
-    func checkIn(_ id: String) async throws -> Lesson {
+    func checkIn(_ id: String, qr: String? = nil) async throws -> Lesson {
+        var body: JSON = ["source": 21, "lessonId": id, "joinIfNotIn": true]
+        if let qr {
+            let verified = try await request("/api/v3/app/qr-code/verify",
+                body: ["qrContent": qr, "qrTime": Int64(Date().timeIntervalSince1970 * 1000)])
+            guard let ticket = try verified.0.object("data")["ticket"] as? String,
+                  !ticket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw RainError.invalid("二维码签到票据，请重新扫码")
+            }
+            try Task.checkCancellation()
+            body["source"] = 91
+            body["ticket"] = ticket
+        }
         let (json, response) = try await request("/api/v3/lesson/checkin",
-            body: ["source": 21, "lessonId": id, "joinIfNotIn": true])
+            body: body)
         let token = try json.object("data").field("lessonToken")
         let bearer = response.value(forHTTPHeaderField: "set-auth")?
             .replacingOccurrences(of: "(?i)^Bearer\\s+", with: "", options: .regularExpression) ?? ""
@@ -232,10 +256,15 @@ final class RainAPI {
                     exercises: SlideExercise.scan(rows))
     }
 
+    func pageKey(_ sources: [String]) -> String {
+        ([service.rawValue, userID] + sources).joined(separator: "\n")
+    }
+
     func slideImage(_ candidates: [String], wifiOnly: Bool = false) async throws -> Data {
         var failure: Error = RainError.invalid("课件图片地址")
         for candidate in candidates {
             do { return try await image(candidate, wifiOnly: wifiOnly) }
+            catch RainError.http(429) { throw RainError.http(429) }
             catch { try Task.checkCancellation(); failure = error }
         }
         throw failure
@@ -243,6 +272,15 @@ final class RainAPI {
 
     enum ImagePurpose: Equatable {
         case slide, qr, avatar
+    }
+
+    private nonisolated static func readImage(_ bytes: URLSession.AsyncBytes, maximumSize: Int) async throws -> Data {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < maximumSize else { throw RainError.invalid("图片超过大小限制") }
+            data.append(byte)
+        }
+        return data
     }
 
     func image(_ raw: String, purpose: ImagePurpose = .slide, wifiOnly: Bool = false) async throws -> Data {
@@ -277,12 +315,7 @@ final class RainAPI {
             }
             guard response.statusCode == 200 else { throw RainError.http(response.statusCode) }
             guard response.mimeType?.hasPrefix("image/") == true else { throw RainError.invalid("图片类型") }
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < maximumSize else { throw RainError.invalid("图片超过大小限制") }
-                data.append(byte)
-            }
-            return data
+            return try await Self.readImage(bytes, maximumSize: maximumSize)
         }
         throw RainError.invalid("图片重定向")
     }

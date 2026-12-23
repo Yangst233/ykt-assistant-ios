@@ -104,6 +104,7 @@ struct DeckView: View {
                     let data = try await deck.pageData(current, api: api)
                     try Task.checkCancellation()
                     guard let bitmap = UIImage(data: data) else { throw RainError.invalid("课件图片") }
+                    if deck.localPages == nil { PageCache.shared.store(data, key: key) }
                     appearance.cachePPTImage(bitmap, key: key)
                     if appearance.cachePPT && appearance.pptPreload == .entire { preloadStore.store(data, key: key) }
                     if deck.live == nil { UserDefaults.standard.set(current + 1, forKey: deck.progressKey(api)) }
@@ -317,6 +318,7 @@ struct DeckView: View {
             ShareLink(item: file) { Label("分享导出文件", systemImage: "square.and.arrow.up") }
         }
         if let exportError = exports.error {
+            Button("重试导出") { exports.retry() }
             Text(exportError).font(.footnote).appTextStyle(.detail, fallback: .secondary)
         }
     }
@@ -663,6 +665,7 @@ private final class PPTPreloadStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try data.write(to: file(key), options: [.atomic, .completeFileProtection])
+            PageCache.shared.register(file(key), key: key)
         } catch {
             // The reader still works when there is no room for preloaded pages.
         }

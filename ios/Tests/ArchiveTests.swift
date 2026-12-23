@@ -2,6 +2,43 @@ import XCTest
 @testable import RainAssistant
 
 final class ArchiveTests: XCTestCase {
+    func testDownloadConcurrency() throws {
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        XCTAssertEqual(PageDownloads.capacity(prefs, wifi: true), 5)
+        XCTAssertEqual(PageDownloads.capacity(prefs, wifi: false), 1)
+        prefs.set(8, forKey: "ppt.workers")
+        prefs.set(false, forKey: "ppt.wifiFast")
+        XCTAssertEqual(PageDownloads.capacity(prefs, wifi: false), 8)
+        prefs.set(false, forKey: "ppt.parallel")
+        XCTAssertEqual(PageDownloads.capacity(prefs, wifi: true), 1)
+    }
+
+    @MainActor func testResumeStagedPages() async throws {
+        let task = PageDownloads()
+        try FileManager.default.createDirectory(at: task.folder, withIntermediateDirectories: true)
+        let deck = Deck(title: "Test", slides: [[], [], []])
+        for i in deck.slides.indices.reversed() { try Data([UInt8(i)]).write(to: task.file(i)) }
+        var counts = [Int]()
+        let size = try await task.download(deck, api: RainAPI(service: .standard)) { counts.append($0.count) }
+        XCTAssertEqual(size, 3)
+        XCTAssertEqual(counts, [1,2,3])
+        for i in deck.slides.indices { XCTAssertEqual(try Data(contentsOf: task.file(i)), Data([UInt8(i)])) }
+    }
+
+    @MainActor func testScanArchiveIdentity() throws {
+        let live = Deck.LiveContext(lessonID: "L", presentationID: "P", initialPage: nil)
+        let deck = Deck(title: "课件", slides: [["cover"]])
+        let spec: JSON = ["problemId":"Q", "problemType":1, "body":"题目", "options":[["key":"A","value":"选项"]]]
+        let item = try XCTUnwrap(SlideExercise.scan([["problem":spec]]).first)
+        let archived = item.archived(deck: deck, live: live, course: "课程")
+        XCTAssertEqual(archived.id, "live:L:P:Q")
+        XCTAssertEqual(archived.question.keys, ["A"])
+        XCTAssertEqual(archived.question.imageURLs, ["cover"])
+        XCTAssertEqual(archived.title, "课程 · 课件 · 第 1 页")
+    }
+
     @MainActor func testReadingPosition() {
         let api = RainAPI(service: .standard)
         let source = UUID().uuidString

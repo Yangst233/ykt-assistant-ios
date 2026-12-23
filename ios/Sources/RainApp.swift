@@ -42,6 +42,7 @@ struct Home: View {
     @State private var classroomPath: [ClassroomRoute] = []
     @State private var activityPath: [ActivityClassroomRoute] = []
     @State private var showingJoin = false
+    @State private var startScanning = false
     @State private var pendingJoin: String?
     @EnvironmentObject private var downloads: OfflineDownloadQueue
     @State private var feedSearch = ""
@@ -134,12 +135,13 @@ struct Home: View {
             if model.deck == nil { FloatingExportView(export: exports).padding(.bottom, 62) }
         }
         .sheet(isPresented: $showingJoin, onDismiss: {
+            startScanning = false
             if let value = pendingJoin {
                 pendingJoin = nil
                 if model.selected != nil { model.enter(value) }
             }
         }) {
-            JoinClassroomSheet { value in
+            JoinClassroomSheet(startScanning: startScanning) { value in
                 pendingJoin = value
                 showingJoin = false
             }
@@ -156,11 +158,20 @@ struct Home: View {
         .alert("雨课堂", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("好") { model.error = nil }
         } message: { Text(model.error ?? "") }
-        .confirmationDialog("未找到课堂凭证，是否签到并进入课堂？",
+        .alert("课堂签到", isPresented: Binding(get: { model.scanPrompt != nil }, set: { if !$0 { model.scanPrompt = nil } })) {
+            Button("扫描最新二维码") {
+                startScanning = true
+                showingJoin = true
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text(model.scanPrompt ?? "") }
+        .confirmationDialog(model.pendingLesson?.qr == nil ? "是否签到并进入课堂？" : "已识别动态二维码，请及时确认签到",
             isPresented: Binding(get: { model.pendingLesson != nil }, set: { if !$0 { model.pendingLesson = nil } }),
-            titleVisibility: .visible, presenting: model.pendingLesson) { id in
-                Button("签到并进入课堂") { model.confirm(id) }
+            titleVisibility: .visible, presenting: model.pendingLesson) { entry in
+                Button("签到并进入课堂") { model.confirm(entry) }
                 Button("取消", role: .cancel) { model.pendingLesson = nil }
+            } message: { entry in
+                Text("课堂 ID：\(entry.id)")
             }
     }
 
@@ -459,6 +470,7 @@ struct Home: View {
 
     private var pptSettings: some View {
         MaterialForm {
+            DownloadOptions()
             Toggle("自动保存课件至课件库", isOn: $automaticallySaveCourseware)
             Toggle("缓存 PPT", isOn: $appearance.cachePPT)
             if appearance.cachePPT {
@@ -480,12 +492,24 @@ extension String {
 
 @MainActor
 private struct JoinClassroomSheet: View {
+    let startScanning: Bool
     let onJoin: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var scanning = false
     @State private var error: String?
     @State private var requestingCamera = false
+    @State private var autoOpened = false
+
+    private func openCamera() async {
+        guard !requestingCamera, DataScannerViewController.isSupported else { return }
+        requestingCamera = true
+        defer { requestingCamera = false }
+        let allowed = await AVCaptureDevice.requestAccess(for: .video)
+        guard !Task.isCancelled else { return }
+        if allowed && DataScannerViewController.isAvailable { scanning = true }
+        else { error = "相机不可用，请检查相机权限，或粘贴老师当前展示的完整二维码链接。" }
+    }
 
     var body: some View {
         NavigationStack {
@@ -505,15 +529,7 @@ private struct JoinClassroomSheet: View {
                 Section {
                     if DataScannerViewController.isSupported {
                         Button("扫描课堂二维码", systemImage: "qrcode.viewfinder") {
-                            requestingCamera = true
-                            Task {
-                                defer { requestingCamera = false }
-                                if await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable {
-                                    scanning = true
-                                } else {
-                                    error = "相机不可用，请检查相机权限或手动输入课堂 ID"
-                                }
-                            }
+                            Task { await openCamera() }
                         }
                         .disabled(requestingCamera)
                     } else {
@@ -522,7 +538,7 @@ private struct JoinClassroomSheet: View {
                 } header: {
                     Text("扫码进入课堂").appTextStyle(.smallTitle)
                 } footer: {
-                    Text("用相机扫描老师展示的课堂二维码。")
+                    Text("支持普通码和动态码。动态码有时效，请扫描后尽快确认。")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -532,6 +548,11 @@ private struct JoinClassroomSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            }
+            .task {
+                guard startScanning, !autoOpened else { return }
+                autoOpened = true
+                await openCamera()
             }
             .navigationDestination(isPresented: $scanning) {
                 Scanner { result in

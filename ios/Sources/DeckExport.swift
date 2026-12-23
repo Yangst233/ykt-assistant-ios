@@ -25,8 +25,8 @@ enum DeckExport {
         return fileStem(filename ?? defaultName, fallback: defaultName)
     }
 
-    static func create(_ deck: Deck, api: RainAPI, pptx: Bool, filename: String?,
-                       progress: @escaping @MainActor (Int?) -> Void) async throws -> URL {
+    static func create(_ deck: Deck, pptx: Bool, filename: String?) async throws -> URL {
+        guard let pages = deck.localPages, !pages.isEmpty else { throw RainError.invalid("缺少导出页面") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = exportStem(title: deck.title, pptx: pptx, filename: filename)
@@ -37,14 +37,12 @@ enum DeckExport {
             for offset in deck.slides.indices {
                 try Task.checkCancellation()
                 let page = offset + 1
-                await progress(page)
-                let input = try await deck.pageData(offset, api: api)
+                let input = try Data(contentsOf: pages[offset])
                 guard let image = UIImage(data: input), let data = image.jpegData(compressionQuality: 0.94),
                       image.size.height > 0 else { throw RainError.invalid("课件图片") }
                 if offset == 0 { ratio = Double(image.size.width / image.size.height) }
                 try add(archive, pptx ? "ppt/media/image\(page).jpg" : String(format: "%04d.jpg", page), data)
             }
-            await progress(nil)
             if pptx { try writeParts(archive, count: deck.slides.count, title: name, ratio: ratio) }
             try Task.checkCancellation()
             return output
@@ -54,33 +52,27 @@ enum DeckExport {
         }
     }
 
-    static func pdf(_ deck: Deck, api: RainAPI, progress: @escaping @MainActor (Int?) -> Void) async throws -> URL {
-        guard !deck.slides.isEmpty else { throw RainError.invalid("课件没有页面") }
+    static func pdf(_ deck: Deck) async throws -> URL {
+        guard let pages = deck.localPages, !pages.isEmpty else { throw RainError.invalid("缺少导出页面") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let output = directory.appendingPathComponent(fileStem(deck.title, fallback: "Slides")).appendingPathExtension("pdf")
         do {
-            for index in deck.slides.indices {
-                try Task.checkCancellation()
-                await progress(index + 1)
-                let bytes = try await deck.pageData(index, api: api)
-                try bytes.write(to: directory.appendingPathComponent("\(index).image"))
-            }
-            await progress(nil)
+            var written = 0
             try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 1, height: 1)).writePDF(to: output) { context in
                 for index in deck.slides.indices where !Task.isCancelled {
                     autoreleasepool {
-                        let page = directory.appendingPathComponent("\(index).image")
+                        let page = pages[index]
                         guard let image = UIImage(contentsOfFile: page.path) else { return }
                         let bounds = CGRect(origin: .zero, size: image.size)
                         context.beginPage(withBounds: bounds, pageInfo: [:])
                         image.draw(in: bounds)
-                        try? FileManager.default.removeItem(at: page)
+                        written += 1
                     }
                 }
             }
             try Task.checkCancellation()
-            guard (try FileManager.default.contentsOfDirectory(atPath: directory.path)).count == 1 else {
+            guard written == deck.slides.count else {
                 throw RainError.invalid("PDF 中有无法读取的课件图片")
             }
             return output

@@ -167,6 +167,7 @@ struct OfflineDownloadList: View {
     private var account: String? { model.selected }
     private func group(_ entry: OfflineDownloadQueue.Entry) -> String {
         switch entry.status {
+        case .paused: return "已暂停"
         case .queued: return "等待下载"
         case .saved: return "已完成"
         case .cancelled: return "已取消"
@@ -183,7 +184,7 @@ struct OfflineDownloadList: View {
                 ContentUnavailableView("暂无下载任务", systemImage: "arrow.down.circle",
                     description: Text("在课件播放器中选择「保存至离线课件库」即可添加任务。"))
             }
-            ForEach(["正在下载", "等待下载", "下载失败", "已取消", "已完成"], id: \.self) { title in
+            ForEach(["正在下载", "等待下载", "已暂停", "下载失败", "已取消", "已完成"], id: \.self) { title in
                 let tasks = entries.filter { group($0) == title }
                 if !tasks.isEmpty {
                     AppSection(title) {
@@ -217,11 +218,23 @@ struct OfflineDownloadList: View {
         case .queued:
             Label("等待下载", systemImage: "clock")
             Button("取消下载", role: .destructive) { queue.cancel(entry.id) }
-        case .downloading, .cancelling:
-            let cancelling = entry.status == .cancelling
-            ProgressView(cancelling ? "正在取消…" : "正在下载第 \(entry.page) 页，共 \(entry.total) 页 · \((entry.page - 1) * 100 / entry.total)%",
-                         value: Double(max(0, entry.page - 1)), total: Double(entry.total))
-            if !cancelling {
+        case .paused:
+            Text("已完成 \(entry.progress.count) / \(entry.total) 页")
+            HStack {
+                Button("继续下载") { queue.retry(entry.id) }
+                Spacer()
+                Button("取消下载", role: .destructive) { queue.cancel(entry.id) }
+            }
+        case .pausing: ProgressView("正在暂停…")
+        case .cancelling: ProgressView("正在取消…")
+        case .downloading:
+            let done = entry.progress.count
+            ProgressView("\(done) / \(entry.total) 页 · \(done * 100 / entry.total)%",
+                         value: Double(done), total: Double(entry.total))
+            Text(entry.progress.detail).font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                Button("暂停") { queue.pause(entry.id) }
+                Spacer()
                 Button("取消下载", role: .destructive) { queue.cancel(entry.id) }
             }
         case .saved:
@@ -234,7 +247,7 @@ struct OfflineDownloadList: View {
             removeRecord(entry)
         case .cancelled:
             Label("已取消", systemImage: "xmark.circle")
-            Button("重新下载") { queue.retry(entry.id) }
+            Button("继续下载") { queue.retry(entry.id) }
             removeRecord(entry)
         case .failed(let error):
             Label("下载失败", systemImage: "exclamationmark.circle")

@@ -68,7 +68,8 @@ final class AppModel: ObservableObject {
     @Published var qr: UIImage?
     @Published var loginStatus: String?
     @Published var error: String?
-    @Published var pendingLesson: String?
+    @Published var scanPrompt: String?
+    @Published var pendingLesson: RainAPI.LessonEntry?
     @Published var lesson: Lesson?
     @Published private(set) var classroomEntry = UUID()
     @Published var connection = ""
@@ -152,6 +153,7 @@ final class AppModel: ObservableObject {
         accountAvatar = nil
         lesson = nil
         pendingLesson = nil
+        scanPrompt = nil
         presentation = ""
         livePage = ""
         qr = nil
@@ -326,27 +328,43 @@ final class AppModel: ObservableObject {
         accounts = updated
     }
 
-    func enter(_ input: String) {
+    private func runEntry(_ operation: @escaping @MainActor () async throws -> Void) {
         run {
+            do { try await operation() }
+            catch RainError.business(let code, _) where [50001, 50070, 51203].contains(code) {
+                guard !Task.isCancelled else { return }
+                self.scanPrompt = code == 50070
+                    ? "本次签到需要动态二维码，请扫描老师当前展示的二维码。"
+                    : "二维码已过期或验证超时，请扫描最新的课堂二维码。"
+            }
+        }
+    }
+
+    func enter(_ input: String) {
+        runEntry {
             guard let api = self.api else { return }
-            let id = try await api.lessonID(input)
+            let entry = try await api.lessonEntry(input)
+            try Task.checkCancellation()
+            let id = entry.id
             if let saved = self.accounts.first(where: { $0.id == self.selected })?.lessons[id],
-               Date().timeIntervalSince(saved.created) < 24 * 3600 {
+               entry.canReuse(saved) {
                 if self.lesson?.id == id {
                     self.classroomEntry = UUID()
                     self.connect()
                 } else {
                     self.open(saved)
                 }
-            } else { self.pendingLesson = id }
+            } else {
+                self.pendingLesson = entry
+            }
         }
     }
 
-    func confirm(_ id: String) {
+    func confirm(_ entry: RainAPI.LessonEntry) {
         pendingLesson = nil
-        run {
+        runEntry {
             guard let api = self.api else { return }
-            let lesson = try await api.checkIn(id)
+            let lesson = try await api.checkIn(entry.id, qr: entry.qr)
             try Task.checkCancellation()
             self.open(lesson)
             try self.saveSession(lesson: lesson)

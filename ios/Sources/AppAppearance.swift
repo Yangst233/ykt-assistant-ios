@@ -42,7 +42,7 @@ final class AppAppearance: ObservableObject {
         didSet { UserDefaults.standard.set(inkMode.rawValue, forKey: "inkMode") }
     }
     private(set) var sample = WallpaperSample(nil)
-    func clearMemoryCache() { pptCache.removeAllObjects() }
+    func clearMemoryCache() { pptCache.removeAllObjects(); PageCache.shared.clear() }
 
     @Published var textAppearance = TextAppearance.stored() {
         didSet {
@@ -71,7 +71,7 @@ final class AppAppearance: ObservableObject {
     @Published var cachePPT = UserDefaults.standard.object(forKey: "cachePPT") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(cachePPT, forKey: "cachePPT")
-            if !cachePPT { pptCache.removeAllObjects() }
+            if !cachePPT { pptCache.removeAllObjects(); PageCache.shared.clear() }
         }
     }
     private let pptCache = NSCache<NSString, UIImage>()

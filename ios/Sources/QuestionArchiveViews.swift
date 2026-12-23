@@ -254,6 +254,7 @@ struct BatchAnalysisView: View {
     @State private var selection: Set<String> = []
     @State private var failures: [String: String] = [:]
     @State private var results: [String: StoredAIAnswer] = [:]
+    @State private var savedIDs: Set<String> = []
     @State private var active: Set<String> = []
     @State private var estimate = 0
     @State private var settings = false
@@ -328,7 +329,12 @@ struct BatchAnalysisView: View {
                                 Text(item.question.optionLines.joined(separator: "\n"))
                                 if let result = results[item.id] {
                                     Text(result.answer).bold()
-                                    Text(result.reason).textSelection(.enabled)
+                                    ChatMarkdown(result.reason)
+                                    Button("保存到答案库") {
+                                        do { try result.save(account: account); savedIDs.insert(item.id) }
+                                        catch { self.error = error.localizedDescription }
+                                    }.buttonStyle(.borderless).disabled(savedIDs.contains(item.id))
+                                    if savedIDs.contains(item.id) { Text("已保存").foregroundStyle(.secondary) }
                                 }
                             }.font(.footnote)
                             if let failure = failures[item.id] { Text(failure).font(.footnote).foregroundStyle(.secondary) }
@@ -344,6 +350,7 @@ struct BatchAnalysisView: View {
         .alert("发送选中的题目？", isPresented: $confirm) {
             Button("取消", role: .cancel) {}
             Button("发送并分析") {
+                savedIDs.removeAll()
                 results = [:]
                 failures = [:]
                 runID = UUID()
@@ -401,7 +408,7 @@ struct BatchAnalysisView: View {
                             try Task.checkCancellation()
                             guard runID == id else { return }
                             let entry = StoredAIAnswer.record(item, result, configuration.model)
-                            if prefs.saveAnswer { try entry.save(account: account) }
+                            if prefs.saveAnswer { try entry.save(account: account); savedIDs.insert(item.id) }
                             results[item.id] = entry
                             failures[item.id] = nil
                             return
